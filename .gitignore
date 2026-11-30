@@ -14,3 +14,7 @@ API_KEY.txt
 .idea/workspace.xml
 .idea/sshConfigs.xml
 .idea/webServers.xml
+
+# PyInstaller and Inno Setup output (packaging/build.ps1)
+build/
+dist/

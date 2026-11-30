@@ -1,8 +1,8 @@
 import re
 from pathlib import Path
 
-import transcriber
-from transcriber import Cluster, pending, progress, remote_stem, transcripts_dir
+from src import transcribe as transcriber
+from src.transcribe import Cluster, pending, progress, remote_stem, transcripts_dir
 
 
 def test_pending_finds_lecture_recordings_without_subtitles(tmp_path):
@@ -25,7 +25,7 @@ def test_transcripts_dir_reuses_an_existing_one_or_makes_it(tmp_path):
 
 
 def test_ensure_transcripts_makes_recordings_transcripts_only_when_missing(tmp_path):
-    from transcriber import ensure_transcripts
+    from src.transcribe import ensure_transcripts
     new = tmp_path / "new course"
     new.mkdir()
     assert ensure_transcripts(new) == new / "Recordings" / "Transcripts" and (new / "Recordings" / "Transcripts").is_dir()
@@ -116,10 +116,30 @@ def test_set_up_cluster_reports_a_failed_setup(monkeypatch):
 
 
 def test_cluster_settings_are_saved_locally(tmp_path, monkeypatch):
-    import app
-    monkeypatch.setattr(app, "SETTINGS", tmp_path / "settings.json")
-    monkeypatch.setattr(transcriber, "SETTINGS", app.SETTINGS)
-    app._save_settings(base="C:/Courses")
+    from src import settings
+    monkeypatch.setattr(settings, "SETTINGS", tmp_path / "settings.json")
+    settings.save(base="C:/Courses")
     Cluster(host="gpu-login", prefer_gpu="rtx_3090").save()
     assert Cluster.load() == Cluster(host="gpu-login", prefer_gpu="rtx_3090")
-    assert app._load_settings(app.SETTINGS)["base"] == "C:/Courses"  # the other settings are kept
+    assert settings.get("base") == "C:/Courses"  # the other settings are kept
+
+
+def test_transcribe_run_reports_each_lecture(monkeypatch, tmp_path):
+    video = tmp_path / "L1.mp3"
+    video.write_bytes(b"x")
+    stem = remote_stem(video)
+    answers = iter(["done\nNVIDIA GeForce RTX 3090\n00:04:10"])
+
+    def fake_run(self, cmd, stdin=None, cwd=None):
+        if cmd[0] == "scp":
+            for ext in (".srt", ".txt"):
+                Path(cmd[-1], stem + ext).write_text("t", encoding="utf-8")
+            return ""
+        return next(answers)
+
+    monkeypatch.setattr(transcriber.TranscribeRun, "_run", fake_run)
+    seen = []
+    run = transcriber.TranscribeRun([video], Cluster(host="h"), lambda *e: seen.append(e))
+    run.run()
+    assert not run.errors and seen[-1] == (0, "Done  ·  RTX 3090  ·  04:10", 1.0)
+    assert (tmp_path / "L1.srt").exists() and (tmp_path / "Transcripts" / "L1.txt").exists()
