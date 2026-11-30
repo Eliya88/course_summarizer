@@ -156,22 +156,42 @@ PATH and the one-time cluster setup below.
 The transcription runs on any Slurm cluster you can reach with ssh, that
 has GPUs and conda. The code that runs there is in [`cluster/`](cluster/).
 
-1. Make sure `ssh <login-host>` works from Windows without a password: an ssh
-   key, and optionally a `Host` alias in `~/.ssh/config` holding the host
-   name, user, port and key.
-2. In the app's Transcription tab, open **Cluster settings…**: enter the host
-   (or alias), and your user and key file if the alias doesn't set them. The
-   folders default to `~/transcription` and `~/audio`. Under Jobs you can set
-   the Slurm partition, a preferred GPU type and a fallback type (used when
-   the preferred one isn't free within a minute), nodes to exclude, and where
-   to put the conda env (default `~/.conda/envs/whisper`).
+1. **Log in with an ssh key instead of your password.** The app never asks
+   for or stores a password, so swap it for a key once. In PowerShell
+   (connect the cluster's VPN first if it needs one; replace `USER` and
+   `ADDRESS` with your username and the cluster's login address):
+
+   ```powershell
+   ssh-keygen -t ed25519
+   ```
+   Press Enter at each question: the default file and no passphrase. Then copy
+   the key to the cluster (this asks for your password one last time):
+   ```powershell
+   type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh USER@ADDRESS "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+   ```
+   Now `ssh USER@ADDRESS` should log in without a password. (A cluster that
+   demands a password or a one-time code on every login can't be used.)
+   Optionally, a `Host` alias in `~/.ssh/config` can hold the address, user,
+   port and key, and then the alias is all the app needs.
+2. In the app's Transcription tab, open **Cluster settings…** and fill in:
+
+   | Field | What to enter |
+   |---|---|
+   | Host | The login address (or your alias) |
+   | User | Your username on the cluster (empty if the alias sets it) |
+   | Key file | Empty: ssh finds `id_ed25519` itself. Browse to a key only if it's somewhere else. |
+   | Cluster folder, Audio folder | Keep `transcription` and `audio` (under your home folder) |
+   | Partition | Empty for the cluster's default; `sinfo -s` on the cluster lists them |
+   | Preferred GPU, Fallback GPU | Empty takes any GPU; `sinfo -o "%P %G"` lists the types, e.g. `rtx_3090`. The fallback is used when the preferred one isn't free within a minute. |
+   | Excluded nodes | Empty; add a node if jobs keep dying on it at once |
+   | Conda env | Empty for `~/.conda/envs/whisper` |
 3. Press **Set up cluster…**. It uploads `cluster/` into the cluster folder
    and runs `setup.sh` there, which makes the Python env (loading a conda
    module if the cluster has one) and downloads the ivrit.ai Whisper model
    (~3 GB). The first time takes 10-30 minutes; the window shows its
    progress, and the setup keeps going on the cluster if you close it. Press
    it again after updating the app to bring the cluster's scripts up to date
-   (quick once the env and model are there).
+   (quick once the env and model are there). When it finishes, it tests the connection and saves the settings.
 
 **Test connection** checks the folder, the scripts and Slurm. To do the setup
 by hand instead, copy `cluster/` to the cluster and run `bash setup.sh` in it.
