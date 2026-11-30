@@ -153,27 +153,28 @@ PATH and the one-time cluster setup below.
 
 ### Setting up your cluster
 
-The transcription runs on any Slurm cluster you can reach with ssh and that
-has a GPU partition. The code that runs there is in [`cluster/`](cluster/):
+The transcription runs on any Slurm cluster you can reach with ssh, that
+has GPUs and conda. The code that runs there is in [`cluster/`](cluster/).
 
-1. Copy the folder to your home folder on the cluster:
-   `scp -r cluster <you>@<login-host>:transcription`
-2. On the login node, run the setup once (load conda first if your cluster
-   uses modules, e.g. `module load anaconda`):
-   `cd transcription && bash setup.sh`
-   It makes a Python env at `~/.conda/envs/whisper` (set `WHISPER_ENV` to put
-   it elsewhere) and downloads the ivrit.ai Whisper model (~3 GB) into
-   `transcription/models/`.
-3. Make sure `ssh <login-host>` works from Windows without a password: an ssh
+1. Make sure `ssh <login-host>` works from Windows without a password: an ssh
    key, and optionally a `Host` alias in `~/.ssh/config` holding the host
    name, user, port and key.
-4. In the app's Transcription tab, open **Cluster settings…**: enter the host
+2. In the app's Transcription tab, open **Cluster settings…**: enter the host
    (or alias), and your user and key file if the alias doesn't set them. The
    folders default to `~/transcription` and `~/audio`. Under Jobs you can set
    the Slurm partition, a preferred GPU type and a fallback type (used when
-   the preferred one isn't free within a minute), nodes to exclude, and the
-   env path if you changed it. **Test connection** checks the folder, the
-   scripts and Slurm.
+   the preferred one isn't free within a minute), nodes to exclude, and where
+   to put the conda env (default `~/.conda/envs/whisper`).
+3. Press **Set up cluster…**. It uploads `cluster/` into the cluster folder
+   and runs `setup.sh` there, which makes the Python env (loading a conda
+   module if the cluster has one) and downloads the ivrit.ai Whisper model
+   (~3 GB). The first time takes 10-30 minutes; the window shows its
+   progress, and the setup keeps going on the cluster if you close it. Press
+   it again after updating the app to bring the cluster's scripts up to date
+   (quick once the env and model are there).
+
+**Test connection** checks the folder, the scripts and Slurm. To do the setup
+by hand instead, copy `cluster/` to the cluster and run `bash setup.sh` in it.
 
 The settings are saved only on your computer, in `output/app_settings.json`
 (which git ignores), so nothing about your cluster ends up in the repo.

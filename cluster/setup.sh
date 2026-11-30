@@ -1,5 +1,6 @@
 #!/bin/bash
-# One-time setup on the cluster's login node, run from the folder this file was copied to:
+# One-time setup on the cluster's login node. The app's "Set up cluster" button uploads this
+# folder and runs it; by hand, run it from the folder this file was copied to:
 #     bash setup.sh
 # Makes the Python env (with conda) and downloads the Hebrew Whisper model (~3 GB) next to
 # this script. Safe to run again: it skips what's already there.
@@ -13,6 +14,14 @@ mkdir -p "$DIR/logs" "$DIR/output" "$DIR/models"
 chmod +x "$DIR/submit.sh"
 
 if [ ! -x "$ENV/bin/python" ]; then
+    # Many clusters provide conda as an environment module; try the usual names.
+    if ! command -v conda > /dev/null && type module > /dev/null 2>&1; then
+        set +u  # module scripts often read unset variables
+        for m in anaconda anaconda3 miniconda miniconda3 conda Anaconda3 Miniconda3; do
+            module load "$m" > /dev/null 2>&1 && command -v conda > /dev/null && { echo "Loaded module $m"; break; }
+        done
+        set -u
+    fi
     command -v conda > /dev/null || { echo "conda not found. Load it first (e.g. 'module load anaconda') and run again."; exit 1; }
     conda create -y -p "$ENV" python=3.11
 fi

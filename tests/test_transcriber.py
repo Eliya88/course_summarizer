@@ -1,4 +1,5 @@
 import re
+from pathlib import Path
 
 import transcriber
 from transcriber import Cluster, pending, progress, remote_stem, transcripts_dir
@@ -59,6 +60,44 @@ def test_cluster_settings_are_checked_before_they_reach_a_shell(tmp_path):
                 dict(host="-oProxyCommand=x"), dict(host="h", partition="main gpu")):
         assert Cluster(**bad).problems(), bad
     assert Cluster(host="h", user="me").target() == "me@h"
+
+
+def test_set_up_cluster_uploads_lf_scripts_then_watches_setup(monkeypatch, tmp_path):
+    import subprocess
+    sent, uploaded = [], {}
+    polls = iter(["-\nCollecting faster-whisper", "-\nDownloading the model", "0\nReady."])
+
+    def fake_ssh(cluster, script, timeout=60):
+        sent.append(script)
+        out = ("ready" if "pgrep" in script and "mkdir" in script else "started" if "setsid" in script
+               else "ok" if "sbatch" in script else next(polls))
+        return subprocess.CompletedProcess([], 0, out, "")
+
+    def fake_run(cmd, **kw):
+        assert cmd[0] == "scp" and cmd[-1] == "me@gpu-login:jobs/whisper/.incoming/"
+        uploaded.update({Path(f).name: Path(f).read_bytes() for f in cmd if f.endswith((".sh", ".sbatch", ".py"))})
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(transcriber, "_ssh", fake_ssh)
+    monkeypatch.setattr(transcriber.subprocess, "run", fake_run)
+    monkeypatch.setattr(transcriber, "SETUP_POLL", 0)
+    seen = []
+    cluster = Cluster(host="gpu-login", user="me", folder="jobs/whisper", env="/opt/envs/w")
+    ok, msg = transcriber.set_up_cluster(cluster, seen.append, lambda: False)
+    assert ok and msg.startswith("Setup finished."), msg
+    assert sorted(uploaded) == sorted(transcriber.CLUSTER_FILES)
+    assert all(b"\r" not in data for data in uploaded.values())
+    assert "Setting up: Downloading the model" in seen
+    assert "export WHISPER_ENV=/opt/envs/w; setsid" in sent[1]
+
+
+def test_set_up_cluster_reports_a_failed_setup(monkeypatch):
+    import subprocess
+    answers = iter(["running", "1\nconda not found. Load it first"])
+    monkeypatch.setattr(transcriber, "_ssh", lambda c, s, timeout=60: subprocess.CompletedProcess([], 0, next(answers), ""))
+    monkeypatch.setattr(transcriber, "SETUP_POLL", 0)
+    ok, msg = transcriber.set_up_cluster(Cluster(host="h"), lambda _: None, lambda: False)  # already running: no upload
+    assert not ok and "conda not found" in msg and "transcription/logs/setup.log" in msg
 
 
 def test_cluster_settings_are_saved_locally(tmp_path, monkeypatch):

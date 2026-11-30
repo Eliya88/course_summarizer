@@ -159,6 +159,38 @@ class Cluster:
     def start_script(self, stem: str) -> str:
         return START.format(stem=stem, dir=self.sh(self.folder), audio=self.sh(self.audio), env=self.job_env())
 
+    def setup_script(self, step: str) -> str:
+        """The cluster command for one step of "Set up cluster": prepare, start or poll."""
+        env = f"export WHISPER_ENV={self.sh(self.env)}; " if self.env else ""
+        return SETUP[step].format(dir=self.sh(self.folder), env=env)
+
+
+# The code that runs on the cluster, which "Set up cluster" uploads into the cluster folder.
+CLUSTER_CODE = Path(__file__).resolve().parent / "cluster"
+CLUSTER_FILES = ("submit.sh", "transcribe.sbatch", "transcribe.py", "setup.sh")
+# "Set up cluster" steps. setup.sh runs detached (like the jobs), so a dropped VPN or a closed
+# window doesn't stop the ~3 GB model download; the window just watches its log.
+# `[s]etup` keeps pgrep from matching the command that runs pgrep.
+_RUNNING = "pgrep -u \"$(id -u)\" -f 'bash -l [s]etup.sh' > /dev/null"
+SETUP = {
+    # make the folder; say so if a setup is already running there, so the files aren't replaced under it
+    "prepare": "mkdir -p {dir}/logs {dir}/.incoming && cd {dir} && if " + _RUNNING + "; then echo running; else echo ready; fi",
+    # The files go to .incoming/ first and are renamed into place: overwriting submit.sh in place
+    # would break a lecture's submit.sh that is running now, since bash reads a script as it goes.
+    # bash -l: a login shell, so the cluster's profile puts conda (or `module`) on PATH
+    "start": r"""cd {dir} || exit 1
+mv -f .incoming/* . && rmdir .incoming || exit 1
+rm -f logs/setup.rc
+{env}setsid nohup bash -c "bash -l setup.sh > logs/setup.log 2>&1; echo \$? > logs/setup.rc" > /dev/null 2>&1 < /dev/null &
+echo started""",
+    # first line: setup.sh's exit code, or "-" while it runs (or "lost" if it died without one);
+    # then the log's last lines, with download progress bars (\r) split into lines
+    "poll": r"""cd {dir} || exit 1
+if [ -f logs/setup.rc ]; then cat logs/setup.rc; elif """ + _RUNNING + r"""; then echo -; else echo lost; fi
+tr '\r' '\n' < logs/setup.log 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 4""",
+}
+SETUP_POLL = 5  # seconds between looks at the setup's log
+
 
 SOURCES = (".mp4", ".m4a", ".mp3")  # a lecture with several of these is listed by the first
 
@@ -528,9 +560,13 @@ class ClusterDialog(tk.Toplevel):
         ttk.Button(actions, text="Cancel", command=self.destroy).pack(side="left", padx=8)
         self.test_btn = ttk.Button(actions, text="Test connection", command=self._test)
         self.test_btn.pack(side="left")
-        self.result = ttk.Label(actions, style="Root.TLabel", wraplength=260, justify="right")
-        self.result.pack(side="right")
+        self.setup_btn = ttk.Button(actions, text="Set up cluster…", command=self._set_up)
+        self.setup_btn.pack(side="left", padx=(8, 0))
+        self.result = ttk.Label(body, style="Root.TLabel", wraplength=520, justify="left")
+        self.result.pack(anchor="w", pady=(8, 0))
         self.bind("<Escape>", lambda _: self.destroy())
+        self.closed = threading.Event()  # read by the setup thread, which mustn't call Tk itself
+        self.bind("<Destroy>", lambda e: e.widget is self and self.closed.set())
         self.grab_set()
 
     def _cluster(self) -> Cluster:
@@ -563,11 +599,110 @@ class ClusterDialog(tk.Toplevel):
         def show():
             if self.winfo_exists():
                 self.test_btn.configure(state="normal")
+                self.setup_btn.configure(state="normal")
                 self._show(result[1], GREEN if result[0] else RED)
-        self.after(0, show)
+        self._later(show)
+
+    def _later(self, fn) -> None:
+        """Run `fn` on the UI thread, unless the window was closed meanwhile."""
+        try:
+            self.after(0, fn)
+        except (tk.TclError, RuntimeError):
+            pass
 
     def _show(self, text: str, color: str) -> None:
         self.result.configure(text=text, foreground=color)
+
+    def _set_up(self) -> None:  # not _setup: Tk widgets use that name internally
+        cluster = self._cluster()
+        if problems := cluster.problems():
+            self._show("\n".join(problems), RED)
+            return
+        if not messagebox.askokcancel(
+                "Set up cluster",
+                f"This copies the app's cluster code into {cluster.folder} on {cluster.host} (replacing the "
+                "scripts there, not your results), then runs setup.sh there: it makes the Python env with "
+                "conda and downloads the Whisper model (~3 GB).\n\nThe first time takes 10-30 minutes. It "
+                "keeps running on the cluster if you close this window; press Set up cluster again to "
+                "watch it.", parent=self):
+            return
+        self.test_btn.configure(state="disabled")
+        self.setup_btn.configure(state="disabled")
+        self._show("Connecting…", MUTED)
+        threading.Thread(target=self._run_setup, args=(cluster,), daemon=True).start()
+
+    def _run_setup(self, cluster: Cluster) -> None:
+        def status(text: str) -> None:
+            self._later(lambda: self.winfo_exists() and self._show(text, MUTED))
+        try:
+            result = set_up_cluster(cluster, status, self.closed.is_set)
+        except Exception as e:  # noqa: BLE001 - shown to the user, never lost in a thread
+            result = (False, str(e))
+        if result[0]:
+            cluster.save()
+            result = (True, result[1] + " Settings saved.")
+        self._report(result)
+
+
+def _ssh(cluster: Cluster, script: str, timeout: float = 60) -> subprocess.CompletedProcess:
+    return subprocess.run(["ssh", *cluster.ssh_options(), cluster.target(), script], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def _failed(proc: subprocess.CompletedProcess) -> str:
+    return (proc.stderr or proc.stdout).strip()[-300:] or f"exit code {proc.returncode}"
+
+
+def set_up_cluster(cluster: Cluster, status, closed) -> tuple[bool, str]:
+    """Upload cluster/ into the cluster folder and run setup.sh there, reporting its log's
+    last line through status(text) until it ends or closed() says the window went away."""
+    proc = _ssh(cluster, cluster.setup_script("prepare"))
+    if proc.returncode:
+        return False, "Couldn't connect: " + _failed(proc)
+    if proc.stdout.split()[-1:] != ["running"]:
+        status("Uploading the cluster code…")
+        with tempfile.TemporaryDirectory() as tmp:
+            # LF line endings whatever the checkout has, or bash on the cluster chokes on the \r
+            files = []
+            for name in CLUSTER_FILES:
+                (copy := Path(tmp) / name).write_bytes((CLUSTER_CODE / name).read_bytes().replace(b"\r\n", b"\n"))
+                files.append(str(copy))
+            proc = subprocess.run(["scp", "-q", *cluster.ssh_options(), *files, f"{cluster.target()}:{cluster.folder}/.incoming/"],
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300,
+                                  stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if proc.returncode:
+            return False, "Upload failed: " + _failed(proc)
+        proc = _ssh(cluster, cluster.setup_script("start"))
+        if proc.returncode or "started" not in proc.stdout:
+            return False, "Couldn't start setup.sh: " + _failed(proc)
+    status("Setting up: starting…")
+    lost_since = None
+    while not closed():
+        time.sleep(SETUP_POLL)
+        try:
+            proc = _ssh(cluster, cluster.setup_script("poll"))
+        except subprocess.TimeoutExpired:
+            proc = None
+        if proc is None or proc.returncode:
+            lost_since = lost_since or time.time()
+            if time.time() - lost_since > GIVE_UP:
+                return False, "Lost the connection. The setup goes on on the cluster: press Set up cluster again to watch it."
+            status("Connection lost; setup goes on on the cluster. Retrying…")
+            continue
+        lost_since = None
+        lines = proc.stdout.strip().splitlines() or ["-"]
+        code, log = lines[0].strip(), lines[1:]
+        if code == "-":
+            status("Setting up: " + (log[-1][:90] if log else "starting…"))
+        elif code == "0":
+            ok, msg = check_cluster(cluster)
+            return ok, "Setup finished. " + msg
+        else:
+            why = "\n".join(line[:120] for line in log[-3:])
+            return False, (f"setup.sh failed (see {cluster.folder}/logs/setup.log):\n{why}" if code != "lost" else
+                           f"setup.sh stopped without finishing (see {cluster.folder}/logs/setup.log):\n{why}")
+    return False, "Closed."
 
 
 def check_cluster(cluster: Cluster) -> tuple[bool, str]:
@@ -577,18 +712,16 @@ def check_cluster(cluster: Cluster) -> tuple[bool, str]:
               "[ -f submit.sh ] && [ -f transcribe.sbatch ] && [ -f transcribe.py ] || { echo noscripts; exit 0; }; "
               "command -v sbatch > /dev/null || { echo noslurm; exit 0; }; echo ok")
     try:
-        proc = subprocess.run(["ssh", *cluster.ssh_options(), cluster.target(), script], capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        proc = _ssh(cluster, script)
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, f"Couldn't connect: {e}"
     if proc.returncode:
-        return False, "Couldn't connect: " + ((proc.stderr or proc.stdout).strip()[-300:] or f"ssh exit {proc.returncode}")
+        return False, "Couldn't connect: " + _failed(proc)
     answer = proc.stdout.strip().splitlines()[-1:] or [""]
     return {
         "ok": (True, "Connected. The cluster folder is set up."),
-        "nofolder": (False, f"Connected, but there's no {cluster.folder} folder. Copy the cluster folder there."),
+        "nofolder": (False, f"Connected, but there's no {cluster.folder} folder yet. Press Set up cluster."),
         "noscripts": (False, f"Connected, but {cluster.folder} is missing submit.sh, transcribe.sbatch or "
-                             "transcribe.py. Copy the cluster folder there."),
+                             "transcribe.py. Press Set up cluster."),
         "noslurm": (False, "Connected, but sbatch isn't found there: is this a Slurm login node?"),
     }.get(answer[0], (False, f"Unexpected answer: {proc.stdout.strip()[-300:]}"))
