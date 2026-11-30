@@ -214,6 +214,17 @@ def transcripts_dir(video: Path) -> Path:
     return d
 
 
+RECORDING_DIR_NAMES = {"recordings", "recording", "הקלטות", "הקלטה"}  # matched in any case
+
+
+def ensure_transcripts(course: Path) -> Path:
+    """The course's Recordings/Transcripts folder (any accepted spelling of either), made if missing."""
+    recordings = next((d for d in sorted(course.iterdir()) if d.is_dir() and d.name.lower() in RECORDING_DIR_NAMES),
+                      course / "Recordings")
+    recordings.mkdir(exist_ok=True)
+    return transcripts_dir(recordings / "_")
+
+
 def remote_stem(video: Path) -> str:
     """The lecture's name on the cluster: named after the video (path and size), so a later run finds it there.
     Shell-safe ASCII, so a name like "lecture 4.1" or a Hebrew one works in the cluster commands."""
@@ -305,6 +316,9 @@ class TranscriberPage(Page):
 
     def start(self) -> None:
         self._scan()
+        course = Path(self.base.get(), self.course.get())
+        if self.base.get() and self.course.get() and course.is_dir():
+            ensure_transcripts(course)
         if not self.videos:
             messagebox.showinfo("Lecture Transcriber", "Every .mp4/.m4a/.mp3 in this course already has an .srt."
                                 if self.course.get() else "Choose a course first.")

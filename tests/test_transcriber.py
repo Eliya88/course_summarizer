@@ -24,6 +24,21 @@ def test_transcripts_dir_reuses_an_existing_one_or_makes_it(tmp_path):
     assert transcripts_dir(video) == tmp_path / "תמלולים"
 
 
+def test_ensure_transcripts_makes_recordings_transcripts_only_when_missing(tmp_path):
+    from transcriber import ensure_transcripts
+    new = tmp_path / "new course"
+    new.mkdir()
+    assert ensure_transcripts(new) == new / "Recordings" / "Transcripts" and (new / "Recordings" / "Transcripts").is_dir()
+    lower = tmp_path / "lower"
+    (lower / "recordings").mkdir(parents=True)
+    assert ensure_transcripts(lower) == lower / "recordings" / "Transcripts"
+    assert [d.name for d in lower.iterdir()] == ["recordings"]  # no second Recordings folder
+    kept = tmp_path / "kept"
+    (kept / "Recordings" / "תמלולים").mkdir(parents=True)
+    assert ensure_transcripts(kept) == kept / "Recordings" / "תמלולים"
+    assert [d.name for d in (kept / "Recordings").iterdir()] == ["תמלולים"]
+
+
 def test_remote_stem_is_shell_safe_ascii_and_stable(tmp_path):
     folder = tmp_path / "my course" / "הקלטות"
     folder.mkdir(parents=True)
