@@ -1,6 +1,7 @@
 import re
 
-from transcriber import START, STATE, pending, progress, remote_stem, transcripts_dir
+import transcriber
+from transcriber import Cluster, pending, progress, remote_stem, transcripts_dir
 
 
 def test_pending_finds_lecture_recordings_without_subtitles(tmp_path):
@@ -40,7 +41,31 @@ def test_progress_reads_the_log_timestamp_against_the_audio_length():
     assert progress("", "00:30:00") == progress("60", "") == progress("0", "00:01:00") == progress("60", "x:1") == 0.0
 
 
-def test_cluster_scripts_fill_in_the_stem():
+def test_cluster_scripts_fill_in_the_stem_and_folders():
     # A bash "{ ...; }" left unescaped would make str.format raise on every poll.
-    for script in (STATE, START):
-        assert "s=L4_0df983b546" in script.format("L4_0df983b546")
+    cluster = Cluster(host="gpu-login", folder="jobs/whisper", audio="/data/me/audio", exclude="node-[01-03]")
+    for script in (cluster.state_script("L4_0df983b546"), cluster.start_script("L4_0df983b546")):
+        assert "s=L4_0df983b546" in script
+        assert """cd "$HOME"/jobs/whisper""" in script and "/data/me/audio" in script
+    assert "export PARTITION='' PREFER_GPU='' FALLBACK_GPU='' EXCLUDE='node-[01-03]'\n" in cluster.start_script("x")
+    assert "WHISPER_ENV=\"$HOME\"/envs/w" in Cluster(host="h", env="envs/w").start_script("x")
+
+
+def test_cluster_settings_are_checked_before_they_reach_a_shell(tmp_path):
+    assert Cluster(host="gpu-login").problems() == []
+    assert Cluster(host="gpu-login", user="me", key=str(tmp_path)).problems()  # a folder, not a key file
+    assert Cluster().problems() == ["Enter the cluster's host name or ssh alias."]
+    for bad in (dict(host="h; rm -rf ~"), dict(host="h", folder="a b"), dict(host="h", audio="$(id)"),
+                dict(host="-oProxyCommand=x"), dict(host="h", partition="main gpu")):
+        assert Cluster(**bad).problems(), bad
+    assert Cluster(host="h", user="me").target() == "me@h"
+
+
+def test_cluster_settings_are_saved_locally(tmp_path, monkeypatch):
+    import app
+    monkeypatch.setattr(app, "SETTINGS", tmp_path / "settings.json")
+    monkeypatch.setattr(transcriber, "SETTINGS", app.SETTINGS)
+    app._save_settings(base="C:/Courses")
+    Cluster(host="gpu-login", prefer_gpu="rtx_3090").save()
+    assert Cluster.load() == Cluster(host="gpu-login", prefer_gpu="rtx_3090")
+    assert app._load_settings(app.SETTINGS)["base"] == "C:/Courses"  # the other settings are kept

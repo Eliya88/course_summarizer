@@ -144,12 +144,39 @@ window, and each tab keeps its own course. In the Transcription tab, pick a
 course from the list. It lists every `.mp4` in the course, whatever its
 name, that has no `.srt` of the same name beside it (or the `.m4a` or `.mp3`,
 e.g. a phone recording, when there's no video),
-makes an mp3 of each with ffmpeg unless there is one already, runs the
-Hebrew Whisper job on the GPU cluster (`~/transcription/submit.sh`, one GPU
-job per lecture, 3 at a time) and brings back the `.srt` next to the
+makes an mp3 of each with ffmpeg unless there is one already, runs a
+Hebrew Whisper job on your Slurm GPU cluster (one GPU job per lecture, 3 at
+a time) and brings back the `.srt` next to the
 video and the `.txt` into the `Transcripts` folder beside it, where the
 summarizer picks it up. An existing `.txt` there is kept. Needs `ffmpeg` on
-PATH and the `cluster-login` host (with its key) in `~/.ssh/config`.
+PATH and the one-time cluster setup below.
+
+### Setting up your cluster
+
+The transcription runs on any Slurm cluster you can reach with ssh and that
+has a GPU partition. The code that runs there is in [`cluster/`](cluster/):
+
+1. Copy the folder to your home folder on the cluster:
+   `scp -r cluster <you>@<login-host>:transcription`
+2. On the login node, run the setup once (load conda first if your cluster
+   uses modules, e.g. `module load anaconda`):
+   `cd transcription && bash setup.sh`
+   It makes a Python env at `~/.conda/envs/whisper` (set `WHISPER_ENV` to put
+   it elsewhere) and downloads the ivrit.ai Whisper model (~3 GB) into
+   `transcription/models/`.
+3. Make sure `ssh <login-host>` works from Windows without a password: an ssh
+   key, and optionally a `Host` alias in `~/.ssh/config` holding the host
+   name, user, port and key.
+4. In the app's Transcription tab, open **Cluster settings…**: enter the host
+   (or alias), and your user and key file if the alias doesn't set them. The
+   folders default to `~/transcription` and `~/audio`. Under Jobs you can set
+   the Slurm partition, a preferred GPU type and a fallback type (used when
+   the preferred one isn't free within a minute), nodes to exclude, and the
+   env path if you changed it. **Test connection** checks the folder, the
+   scripts and Slurm.
+
+The settings are saved only on your computer, in `output/app_settings.json`
+(which git ignores), so nothing about your cluster ends up in the repo.
 
 Recordings are named for the order they were given in: `L1.mp4` is the
 first lecture, `L2.mp4` the second. The summarizer gives each transcript to
@@ -162,7 +189,7 @@ takes only the passages about its own slides, and a deck covered by two
 recordings (`L1-2` and `L2-3`) gets both. A shared transcript is sent with
 every deck it covers, so it costs that much more.
 
-If the VPN drops, the app keeps retrying for 30 minutes. After that, or
+If the connection (or VPN) drops, the app keeps retrying for 30 minutes. After that, or
 after Stop, press Run again and each lecture picks up where it left off: a
 half-done upload continues from the bytes already on the cluster, and a job
 that was already submitted keeps running on its own and isn't submitted

@@ -1,10 +1,13 @@
-"""The app's Transcription tab: transcribe a course's lecture recordings on the GPU cluster.
+"""The app's Transcription tab: transcribe a course's lecture recordings on a Slurm GPU cluster.
 
 Finds every .mp4 (or, with no video, .m4a or .mp3) under the
 chosen folder with no .srt of the same name beside it, makes an mp3 of it if missing (ffmpeg), runs the Hebrew Whisper GPU job on the cluster
-(~/transcription/submit.sh) and brings back the .srt, next to the
+(submit.sh from this repo's cluster/ folder, copied there) and brings back the .srt, next to the
 video, and the .txt, into the Transcripts folder beside it, where main.py
 picks it up.
+
+Which cluster, and how to reach it, is set in the tab's Cluster settings and
+saved in the app's local settings file (output/, which git ignores).
 
 The VPN drops now and then, so every step can pick up where it stopped: each
 lecture has a fixed name on the cluster, the job runs detached from the
@@ -16,8 +19,10 @@ Open it from "Course Summarizer.bat" or `python app.py`.
 from __future__ import annotations
 
 import hashlib
+import os
 import queue
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -25,14 +30,14 @@ import threading
 import time
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from app import (ACCENT, BG, BORDER, CARD, FONT, GREEN, MUTED, RED, SETTINGS, TEXT, Page, _card, _load_settings,
                  _save_settings)
 from src.config import _TRANSCRIPT_DIR_NAMES, _natural_key
 
-HOST = "cluster-login"  # ~/.ssh/config alias for the cluster's login node, with its key
 # Fail instead of waiting on a password prompt nobody sees, or on a VPN that's down.
 SSH = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20",
        # and drop a link that went dead mid-transfer within a minute, so the retry below takes over
@@ -44,9 +49,10 @@ WARN_EVERY = 3 * 60  # seconds between "connection lost" popups
 # How far a lecture got on the cluster, as its first line: done | failed (then the
 # log's end) | running (then submit.sh's last line, then the GPU and progress once the job has started) |
 # stale (submit.sh died with no exit code: no job after 10 min, or its job ended 10 min ago; then the log's end) |
-# uploaded | partial <bytes uploaded>.
+# uploaded | partial <bytes uploaded> | missing (no submit.sh in the cluster folder).
 # The job writes its .srt/.txt as it goes, so only submit.sh's exit code says they're whole.
-STATE = """cd ~/transcription; s={0}
+# {dir} and {audio} are Cluster.sh() paths.
+STATE = """s={stem}; cd {dir} 2>/dev/null && [ -f submit.sh ] || {{ echo missing; exit 0; }}
 j=$(grep -o 'job [0-9]*' logs/$s.submit 2>/dev/null | tail -n 1 | cut -d' ' -f2)
 gpu=$(grep -m 1 -o 'NVIDIA[^,]*' logs/whisper_he_$j.out 2>/dev/null)  # the job logs it as it starts
 if [ -f logs/$s.rc ]; then
@@ -61,14 +67,16 @@ elif [ -f logs/$s.submit ]; then echo running; tail -n 1 logs/$s.submit; echo "$
   # The audio's length in minutes, then how far the job got, as hh:mm:ss.
   grep -o 'audio duration: [0-9.]*' logs/whisper_he_$j.out 2>/dev/null | cut -d' ' -f3
   grep -o '^\\[[0-9:]*' logs/whisper_he_$j.out 2>/dev/null | tail -n 1 | tr -d '['
-elif [ -f ~/audio/$s.mp3 ]; then echo uploaded
-else echo partial $(stat -c %s ~/audio/$s.mp3.part 2>/dev/null || echo 0); fi"""
-# Starts submit.sh detached, so a dropped connection doesn't kill it. It takes an
-# RTX 3090 if one frees up within a minute, else a GTX 1080, and waits for the
-# job; its exit code lands in logs/<stem>.rc.
-START = r"""s={0}; cd ~/transcription; mv -f ~/audio/$s.mp3.part ~/audio/$s.mp3 2>/dev/null
-rm -f logs/$s.rc; : > logs/$s.submit
-setsid nohup bash -c "bash submit.sh ~/audio/$s.mp3 > logs/$s.submit 2>&1; echo \$? > logs/$s.rc.tmp; mv logs/$s.rc.tmp logs/$s.rc" \
+elif [ -f {audio}/$s.mp3 ]; then echo uploaded
+else echo partial $(stat -c %s {audio}/$s.mp3.part 2>/dev/null || echo 0); fi"""
+# Starts submit.sh detached, so a dropped connection doesn't kill it. It asks for
+# the preferred GPU type, switches to the fallback one if that doesn't start
+# within a minute, and waits for the job; its exit code lands in logs/<stem>.rc.
+# {env} is Cluster.job_env(): the job settings submit.sh reads.
+START = r"""s={stem}; a={audio}; cd {dir}; mv -f $a/$s.mp3.part $a/$s.mp3 2>/dev/null
+{env}
+mkdir -p logs; rm -f logs/$s.rc; : > logs/$s.submit
+setsid nohup bash -c "bash submit.sh $a/$s.mp3 > logs/$s.submit 2>&1; echo \$? > logs/$s.rc.tmp; mv logs/$s.rc.tmp logs/$s.rc" \
   > /dev/null 2>&1 < /dev/null &"""
 # Where each step starts on its lecture's share of the bar.
 STEPS = {"Converting to mp3": 0.0, "Uploading": 0.1, "Waiting for a GPU": 0.25, "Transcribing on the GPU": 0.3,
@@ -77,6 +85,79 @@ STEPS = {"Converting to mp3": 0.0, "Uploading": 0.1, "Waiting for a GPU": 0.25, 
 
 class Stopped(Exception):
     pass
+
+
+_NAME = re.compile(r"[A-Za-z0-9._-]*")
+_PATH = re.compile(r"[A-Za-z0-9._/-]*")
+
+
+@dataclass
+class Cluster:
+    """Where the cluster is and how jobs run there: the Cluster settings, saved
+    locally under "cluster" in the app's settings, never in the repo."""
+    host: str = ""  # an ssh host name, or an alias from ~/.ssh/config (which can also set the port and key)
+    user: str = ""  # optional when the alias names it
+    key: str = ""  # private key file, optional when the alias or ssh-agent has it
+    folder: str = "transcription"  # where cluster/ was copied, relative to the home folder or absolute
+    audio: str = "audio"  # where uploaded recordings go, likewise
+    partition: str = ""  # Slurm partition; empty for the cluster's default
+    prefer_gpu: str = ""  # Slurm GPU type to ask for first, e.g. rtx_3090; empty for any GPU
+    fallback_gpu: str = ""  # GPU type to take instead if the first doesn't start within a minute
+    exclude: str = ""  # nodes to avoid, comma-separated
+    env: str = ""  # the conda env setup.sh made; empty for ~/.conda/envs/whisper
+
+    @classmethod
+    def load(cls) -> "Cluster":
+        saved = _load_settings(SETTINGS).get("cluster") or {}
+        return cls(**{f.name: str(saved[f.name]).strip() for f in fields(cls) if f.name in saved})
+
+    def save(self) -> None:
+        _save_settings(cluster=asdict(self))
+
+    def problems(self) -> list[str]:
+        """What's missing or unusable, as sentences for the user; empty when it can be used."""
+        out = []
+        if not self.host:
+            out.append("Enter the cluster's host name or ssh alias.")
+        for label, value, pattern in (("Host", self.host, _NAME), ("User", self.user, _NAME),
+                                      ("Partition", self.partition, _NAME),
+                                      ("Preferred GPU", self.prefer_gpu, _NAME),
+                                      ("Fallback GPU", self.fallback_gpu, _NAME),
+                                      ("Excluded nodes", self.exclude, re.compile(r"[A-Za-z0-9._,\[\]-]*")),
+                                      ("Cluster folder", self.folder, _PATH), ("Audio folder", self.audio, _PATH),
+                                      ("Conda env", self.env, _PATH)):
+            if not pattern.fullmatch(value) or value.startswith("-"):
+                out.append(f"{label} can only have letters, digits and . _ - characters"
+                           + (" and /" if pattern is _PATH else "") + f": {value!r}")
+        if not self.folder or not self.audio:
+            out.append("Enter the cluster folder and the audio folder.")
+        if self.key and not Path(self.key).is_file():
+            out.append(f"No key file at {self.key}")
+        return out
+
+    def target(self) -> str:
+        return f"{self.user}@{self.host}" if self.user else self.host
+
+    def ssh_options(self) -> list[str]:
+        return SSH + (["-i", self.key] if self.key else [])
+
+    @staticmethod
+    def sh(path: str) -> str:
+        """`path` for a cluster shell command: relative ones are under the home folder."""
+        return shlex.quote(path) if path.startswith("/") else '"$HOME"/' + shlex.quote(path)
+
+    def job_env(self) -> str:
+        """The job settings submit.sh reads, as an export line."""
+        env = {"PARTITION": self.partition, "PREFER_GPU": self.prefer_gpu, "FALLBACK_GPU": self.fallback_gpu,
+               "EXCLUDE": self.exclude}
+        line = "export " + " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
+        return line + (f" WHISPER_ENV={self.sh(self.env)}" if self.env else "")
+
+    def state_script(self, stem: str) -> str:
+        return STATE.format(stem=stem, dir=self.sh(self.folder), audio=self.sh(self.audio))
+
+    def start_script(self, stem: str) -> str:
+        return START.format(stem=stem, dir=self.sh(self.folder), audio=self.sh(self.audio), env=self.job_env())
 
 
 SOURCES = (".mp4", ".m4a", ".mp3")  # a lecture with several of these is listed by the first
@@ -166,6 +247,8 @@ class TranscriberPage(Page):
         self.run_btn.pack(side="left")
         self.stop_btn = ttk.Button(actions, text="Stop", command=self.stop, state="disabled")
         self.stop_btn.pack(side="left", padx=8)
+        self.settings_btn = ttk.Button(actions, text="Cluster settings…", command=lambda: ClusterDialog(self))
+        self.settings_btn.pack(side="left")
         self.status = ttk.Label(actions, style="Root.TLabel")
         self.status.pack(side="right")
         self._set_status("Ready", MUTED)
@@ -193,6 +276,11 @@ class TranscriberPage(Page):
         if not self.videos:
             messagebox.showinfo("Lecture Transcriber", "Every .mp4/.m4a/.mp3 in this course already has an .srt."
                                 if self.course.get() else "Choose a course first.")
+            return
+        self.cluster = Cluster.load()  # fixed for the run, whatever the settings window does meanwhile
+        if problems := self.cluster.problems():
+            messagebox.showinfo("Lecture Transcriber", "Set up the cluster first:\n\n" + "\n".join(problems))
+            ClusterDialog(self)
             return
         self.running = True
         self.stop_event.clear()
@@ -234,8 +322,10 @@ class TranscriberPage(Page):
                     # (Hebrew, spaces, "&", "[ ]"). reput carries on a half-uploaded file; put starts over.
                     with tempfile.TemporaryDirectory() as tmp:
                         shutil.copyfile(mp3, Path(tmp, stem + ".mp3"))
-                        batch = f"-mkdir audio\n{'reput' if 0 < have < size else 'put'} {stem}.mp3 audio/{stem}.mp3.part\n"
-                        self._remote(i, ["sftp", *SSH, "-b", "-", HOST], batch, cwd=Path(tmp))
+                        audio = self.cluster.audio
+                        batch = f"-mkdir {audio}\n{'reput' if 0 < have < size else 'put'} {stem}.mp3 {audio}/{stem}.mp3.part\n"
+                        self._remote(i, ["sftp", *self.cluster.ssh_options(), "-b", "-", self.cluster.target()],
+                                     batch, cwd=Path(tmp))
                     state, detail = self._state(i, stem)
                     if state.startswith("partial") and (have := int(state.split()[1])) != size:
                         # START would make a short file the lecture's audio
@@ -245,11 +335,12 @@ class TranscriberPage(Page):
             while state != "done":
                 if started and state != "running":
                     if state == "failed":
-                        raise RuntimeError(detail or "The job failed. See ~/transcription/logs/ on the cluster.")
+                        raise RuntimeError(detail or f"The job failed. See {self.cluster.folder}/logs/ on the cluster.")
                     raise RuntimeError("submit.sh stopped without an exit code:\n" + detail if state == "stale"
                                        else f"The job didn't start (the cluster says: {state}).")
                 if state != "running":  # not started yet, or failed or died on an earlier run
-                    self._remote(i, ["ssh", *SSH, HOST, START.format(stem)])
+                    self._remote(i, ["ssh", *self.cluster.ssh_options(), self.cluster.target(),
+                                     self.cluster.start_script(stem)])
                     started = True
                     state, detail = self._state(i, stem)  # not the old run's log as this one's progress
                     continue
@@ -265,8 +356,8 @@ class TranscriberPage(Page):
             self._step(i, "Downloading")
             with tempfile.TemporaryDirectory() as tmp:
                 # The two whole files by name, never a glob that could catch a job's .part files.
-                self._remote(i, ["scp", *SSH, f"{HOST}:transcription/output/{stem}.srt",
-                                 f"{HOST}:transcription/output/{stem}.txt", tmp])
+                remote = f"{self.cluster.target()}:{self.cluster.folder}/output/{stem}"
+                self._remote(i, ["scp", *self.cluster.ssh_options(), f"{remote}.srt", f"{remote}.txt", tmp])
                 txt = transcripts_dir(video) / f"{video.stem}.txt"
                 if txt.exists():  # keep a transcript that's already there (maybe from another tool)
                     done.append("kept the existing .txt")
@@ -288,7 +379,12 @@ class TranscriberPage(Page):
         self.events.put((i, step, start + (end - start) * min(done, 1.0)))
 
     def _state(self, i: int, stem: str) -> tuple[str, str]:
-        state, _, detail = self._remote(i, ["ssh", *SSH, HOST, STATE.format(stem)]).strip().partition("\n")
+        out = self._remote(i, ["ssh", *self.cluster.ssh_options(), self.cluster.target(),
+                               self.cluster.state_script(stem)])
+        state, _, detail = out.strip().partition("\n")
+        if state == "missing":
+            raise RuntimeError(f"No submit.sh in {self.cluster.folder} on the cluster. Copy this app's cluster folder "
+                               "there and run setup.sh once (see the README), or fix the folder in Cluster settings.")
         return state, detail.strip()
 
     def _wait(self, seconds: float) -> None:
@@ -377,3 +473,122 @@ class TranscriberPage(Page):
             self.stop_event.set()
             for proc in self.procs:
                 proc.kill()
+
+
+# (label, Cluster field, hint), in the settings window's two cards.
+CONNECTION = [
+    ("HOST", "host", "Host name, or a Host alias from your ~/.ssh/config (which can also hold the port and key)"),
+    ("USER  ·  OPTIONAL", "user", "Your username on the cluster, if the alias doesn't set it"),
+    ("KEY FILE  ·  OPTIONAL", "key", "Your private key, if the alias or ssh-agent doesn't provide it"),
+    ("CLUSTER FOLDER", "folder", "Where you copied the cluster folder and ran setup.sh; relative to your home folder"),
+    ("AUDIO FOLDER", "audio", "Where recordings are uploaded; relative to your home folder"),
+]
+JOBS = [
+    ("PARTITION  ·  OPTIONAL", "partition", "Slurm partition; empty uses the cluster's default"),
+    ("PREFERRED GPU  ·  OPTIONAL", "prefer_gpu", "Slurm GPU type to ask for, e.g. rtx_3090; empty takes any GPU"),
+    ("FALLBACK GPU  ·  OPTIONAL", "fallback_gpu", "GPU type to switch to if the preferred one isn't free within a minute"),
+    ("EXCLUDED NODES  ·  OPTIONAL", "exclude", "Nodes to avoid, comma-separated, e.g. ones that kill jobs at once"),
+    ("CONDA ENV  ·  OPTIONAL", "env", "The env setup.sh made, if not ~/.conda/envs/whisper"),
+]
+
+
+class ClusterDialog(tk.Toplevel):
+    """The Cluster settings window: how to reach the cluster and what jobs ask for."""
+
+    def __init__(self, page: TranscriberPage) -> None:
+        super().__init__(page)
+        self.title("Cluster settings")
+        self.configure(background=BG)
+        self.transient(page.winfo_toplevel())
+        self.resizable(True, False)
+        self.minsize(560, 0)
+        saved = Cluster.load()
+        self.vars = {f.name: tk.StringVar(value=getattr(saved, f.name)) for f in fields(Cluster)}
+
+        body = ttk.Frame(self, style="Root.TFrame", padding=(20, 16, 20, 16))
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="Saved on this computer only, never in the repo.",
+                  style="Subtitle.TLabel").pack(anchor="w", pady=(0, 12))
+        for title, rows in (("Connection", CONNECTION), ("Jobs", JOBS)):
+            card = _card(body, title)
+            for label, name, hint in rows:
+                ttk.Label(card, text=label, style="Field.TLabel").pack(anchor="w")
+                if name == "key":
+                    field = ttk.Frame(card)
+                    ttk.Entry(field, textvariable=self.vars[name]).pack(side="left", fill="x", expand=True)
+                    ttk.Button(field, text="Browse…", command=self._browse_key).pack(side="left", padx=(8, 0))
+                else:
+                    field = ttk.Entry(card, textvariable=self.vars[name])
+                field.pack(fill="x", pady=(2, 0))
+                ttk.Label(card, text=hint, style="Muted.TLabel").pack(anchor="w", pady=(1, 8))
+
+        actions = ttk.Frame(body, style="Root.TFrame")
+        actions.pack(fill="x")
+        ttk.Button(actions, text="Save", style="Accent.TButton", command=self._save).pack(side="left")
+        ttk.Button(actions, text="Cancel", command=self.destroy).pack(side="left", padx=8)
+        self.test_btn = ttk.Button(actions, text="Test connection", command=self._test)
+        self.test_btn.pack(side="left")
+        self.result = ttk.Label(actions, style="Root.TLabel", wraplength=260, justify="right")
+        self.result.pack(side="right")
+        self.bind("<Escape>", lambda _: self.destroy())
+        self.grab_set()
+
+    def _cluster(self) -> Cluster:
+        return Cluster(**{name: var.get().strip() for name, var in self.vars.items()})
+
+    def _browse_key(self) -> None:
+        start = Path.home() / ".ssh"
+        path = filedialog.askopenfilename(parent=self, initialdir=start if start.is_dir() else None)
+        if path:
+            self.vars["key"].set(os.path.normpath(path))
+
+    def _save(self) -> None:
+        cluster = self._cluster()
+        if problems := cluster.problems():
+            messagebox.showerror("Cluster settings", "\n".join(problems), parent=self)
+            return
+        cluster.save()
+        self.destroy()
+
+    def _test(self) -> None:
+        cluster = self._cluster()
+        if problems := cluster.problems():
+            self._show("\n".join(problems), RED)
+            return
+        self.test_btn.configure(state="disabled")
+        self._show("Connecting…", MUTED)
+        threading.Thread(target=lambda: self._report(check_cluster(cluster)), daemon=True).start()
+
+    def _report(self, result: tuple[bool, str]) -> None:
+        def show():
+            if self.winfo_exists():
+                self.test_btn.configure(state="normal")
+                self._show(result[1], GREEN if result[0] else RED)
+        self.after(0, show)
+
+    def _show(self, text: str, color: str) -> None:
+        self.result.configure(text=text, foreground=color)
+
+
+def check_cluster(cluster: Cluster) -> tuple[bool, str]:
+    """(ok, message): can the cluster be reached, and is the cluster folder set up there?"""
+    folder = cluster.sh(cluster.folder)
+    script = (f"cd {folder} 2>/dev/null || {{ echo nofolder; exit 0; }}; "
+              "[ -f submit.sh ] && [ -f transcribe.sbatch ] && [ -f transcribe.py ] || { echo noscripts; exit 0; }; "
+              "command -v sbatch > /dev/null || { echo noslurm; exit 0; }; echo ok")
+    try:
+        proc = subprocess.run(["ssh", *cluster.ssh_options(), cluster.target(), script], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"Couldn't connect: {e}"
+    if proc.returncode:
+        return False, "Couldn't connect: " + ((proc.stderr or proc.stdout).strip()[-300:] or f"ssh exit {proc.returncode}")
+    answer = proc.stdout.strip().splitlines()[-1:] or [""]
+    return {
+        "ok": (True, "Connected. The cluster folder is set up."),
+        "nofolder": (False, f"Connected, but there's no {cluster.folder} folder. Copy the cluster folder there."),
+        "noscripts": (False, f"Connected, but {cluster.folder} is missing submit.sh, transcribe.sbatch or "
+                             "transcribe.py. Copy the cluster folder there."),
+        "noslurm": (False, "Connected, but sbatch isn't found there: is this a Slurm login node?"),
+    }.get(answer[0], (False, f"Unexpected answer: {proc.stdout.strip()[-300:]}"))
