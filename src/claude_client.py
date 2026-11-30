@@ -4,7 +4,6 @@ document blocks, and a small chat object that keeps the conversation history
 from __future__ import annotations
 
 import base64
-import os
 import re
 import time
 from pathlib import Path
@@ -36,12 +35,13 @@ CONTINUE_PROMPT = (
 
 
 def make_client() -> anthropic.Anthropic:
-    if not os.environ.get("ANTHROPIC_API_KEY"):
+    from . import api_key
+    if not (key := api_key.get()):
         raise RuntimeError(
-            "ANTHROPIC_API_KEY is not set. Add it to your .env file "
-            "(see .env.example) or export it in your shell."
+            "No Anthropic API key. Add it in the app's Settings, or set "
+            "ANTHROPIC_API_KEY in your .env file (see .env.example) or shell."
         )
-    return anthropic.Anthropic(timeout=REQUEST_TIMEOUT_S, max_retries=MAX_RETRIES)
+    return anthropic.Anthropic(api_key=key, timeout=REQUEST_TIMEOUT_S, max_retries=MAX_RETRIES)
 
 
 def pdf_document(pdf_path: Path) -> dict:

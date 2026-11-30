@@ -24,8 +24,10 @@ from fpdf import FPDF
 from fpdf.enums import MethodReturnValue
 from PIL import Image
 
+from .paths import resource
+
 FONT_FAMILY = "PlaypenHebrew"
-FONT_PATH = Path(__file__).parent.parent / "assets" / "fonts" / "PlaypenSansHebrew.ttf"
+FONT_PATH = resource("assets/fonts/PlaypenSansHebrew.ttf")
 FALLBACK_FAMILY = "Fallback"
 FALLBACK_FONT_PATH = Path("C:/Windows/Fonts/arial.ttf")
 FALLBACK_BOLD_PATH = Path("C:/Windows/Fonts/arialbd.ttf")

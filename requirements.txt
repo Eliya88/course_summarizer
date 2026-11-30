@@ -6,3 +6,6 @@ uharfbuzz>=0.40.0
 PyYAML>=6.0
 python-dotenv>=1.0.0
 matplotlib>=3.8.0
+PySide6-Essentials>=6.8
+keyring>=25.0
+imageio-ffmpeg>=0.5

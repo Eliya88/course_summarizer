@@ -1,4 +1,4 @@
-import app
+from src import progress as app
 
 # Chapter 1 is cached, chapter 2 runs; their lines interleave.
 RUN = """\

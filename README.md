@@ -4,6 +4,31 @@ Turns a course's lecture + exercise PDFs into one study PDF, using the
 Claude API (Claude Haiku 5.5). Works for any course with a similar folder layout - not just
 Data Science.
 
+## Install (Windows)
+
+1. Download `CourseSummarizer-Setup-<version>.exe` from the
+   [latest release](https://github.com/Eliya88/course_summarizer/releases/latest) and run it.
+   It installs for your user only (no admin rights) and adds a Start menu entry.
+2. The installer isn't code-signed yet, so Windows may show **"Windows protected your PC"**.
+   Click **More info**, then **Run anyway**.
+3. Open **Course Summarizer** from the Start menu. The first time, it asks for two things:
+   - **Your Anthropic API key.** Create one at https://console.anthropic.com (API keys) and add
+     prepaid credit under Billing (minimum $5). The app keeps it in Windows Credential Manager.
+   - **Your courses folder**: the folder with one subfolder per course (see the layout under
+     [Usage](#usage)).
+
+Then pick a course and press **Summarize**. Nothing else to install: Python and ffmpeg come
+with the app. Transcribing recordings also needs a GPU cluster, set up once under Settings
+(see [Transcribing lecture recordings](#transcribing-lecture-recordings)).
+
+Settings, caches and logs are kept in `%LOCALAPPDATA%\Course Summarizer` (Settings > About >
+Open data folder). Uninstalling (Windows Settings > Apps) removes the program and keeps them,
+along with the saved key. Settings > About > Check for updates says when a new version is out.
+
+The installed app also has a command-line twin, `course-summarizer-cli.exe` in its install
+folder (`%LOCALAPPDATA%\Programs\Course Summarizer`), which takes the same arguments as
+`python main.py` below.
+
 ## How it works
 
 For each **unit** (one lecture, or a group of lectures on one subject) it:
@@ -36,22 +61,30 @@ The rendered PDF carries the chapter's name in small type at the top of
 every page, and the contents list on the cover is clickable - each entry
 jumps straight to that chapter.
 
-Results are cached per-unit under `output/<course>/cache/`, keyed by the
+Results are cached per-unit under `<data folder>/<course>/cache/` (`output/` from source), keyed by the
 unit's source filenames + modified-times, so re-running after editing one
 config or adding one new lecture doesn't re-call the API for units that
 didn't change. Use `--no-cache` to force a full re-run.
 
-## Setup
+## Run from source
 
 ```
 py -3.12 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+python app.py              # the app (or double-click Course Summarizer.bat)
+python main.py --help      # the command line
 ```
 
 Put your Anthropic API key in `.env` as `ANTHROPIC_API_KEY=...` (see
-`.env.example`). Create the key and buy prepaid credits (minimum $5) at
-https://console.anthropic.com - Settings > Billing.
+`.env.example`), or save it in the app's Settings. Create the key and buy prepaid
+credits (minimum $5) at https://console.anthropic.com - Settings > Billing.
+From source, settings, caches and logs stay in the repo's `output/` folder (which git ignores).
+
+To build the installer: `powershell -ExecutionPolicy Bypass -File packaging\build.ps1`
+(needs Inno Setup 6: `winget install JRSoftware.InnoSetup`). It writes
+`dist\CourseSummarizer-Setup-<version>.exe`. Pushing a tag like `v1.0.1` (matching
+`__version__` in `src/__init__.py`) builds it on GitHub and attaches it to a release.
 
 ## Usage
 
@@ -138,18 +171,18 @@ Flags:
 
 ## Transcribing lecture recordings
 
-The app (`Course Summarizer.bat`, or `python app.py`) has two tabs:
-**Summary** and **Transcription**. Both use the base folder at the top of the
-window, and each tab keeps its own course. In the Transcription tab, pick a
-course from the list. It lists every `.mp4` in the course, whatever its
+The app has two pages, **Summarize** and **Transcribe**. Both use the
+courses folder shown at the top right, and each keeps its own course. On the
+Transcribe page, pick a course from the list. It lists every `.mp4` in the course, whatever its
 name, that has no `.srt` of the same name beside it (or the `.m4a` or `.mp3`,
 e.g. a phone recording, when there's no video),
 makes an mp3 of each with ffmpeg unless there is one already, runs a
 Hebrew Whisper job on your Slurm GPU cluster (one GPU job per lecture, 3 at
 a time) and brings back the `.srt` next to the
 video and the `.txt` into the `Transcripts` folder beside it, where the
-summarizer picks it up. An existing `.txt` there is kept. Needs `ffmpeg` on
-PATH and the one-time cluster setup below.
+summarizer picks it up. An existing `.txt` there is kept. Needs the
+one-time cluster setup below (and, from source, `pip install -r requirements.txt`,
+which brings ffmpeg).
 
 ### Setting up your cluster
 
@@ -173,7 +206,8 @@ has GPUs and conda. The code that runs there is in [`cluster/`](cluster/).
    demands a password or a one-time code on every login can't be used.)
    Optionally, a `Host` alias in `~/.ssh/config` can hold the address, user,
    port and key, and then the alias is all the app needs.
-2. In the app's Transcription tab, open **Cluster settings…** and fill in:
+2. In the app, open **Settings** (or **Cluster settings** on the Transcribe page) and,
+   under **Transcription cluster**, fill in:
 
    | Field | What to enter |
    |---|---|
@@ -188,7 +222,7 @@ has GPUs and conda. The code that runs there is in [`cluster/`](cluster/).
 3. Press **Set up cluster…**. It uploads `cluster/` into the cluster folder
    and runs `setup.sh` there, which makes the Python env (loading a conda
    module if the cluster has one) and downloads the ivrit.ai Whisper model
-   (~3 GB). The first time takes 10-30 minutes; the window shows its
+   (~3 GB). The first time takes 10-30 minutes; the app shows its
    progress, and the setup keeps going on the cluster if you close it. Press
    it again after updating the app to bring the cluster's scripts up to date
    (quick once the env and model are there). When it finishes, it tests the connection and saves the settings.
@@ -196,8 +230,9 @@ has GPUs and conda. The code that runs there is in [`cluster/`](cluster/).
 **Test connection** checks the folder, the scripts and Slurm. To do the setup
 by hand instead, copy `cluster/` to the cluster and run `bash setup.sh` in it.
 
-The settings are saved only on your computer, in `output/app_settings.json`
-(which git ignores), so nothing about your cluster ends up in the repo.
+The settings are saved only on your computer, in `app_settings.json` in the app's
+data folder (`output/` from source, which git ignores), so nothing about your
+cluster ends up in the repo.
 
 Recordings are named for the order they were given in: `L1.mp4` is the
 first lecture, `L2.mp4` the second. The summarizer gives each transcript to
@@ -211,7 +246,7 @@ recordings (`L1-2` and `L2-3`) gets both. A shared transcript is sent with
 every deck it covers, so it costs that much more.
 
 If the connection (or VPN) drops, the app keeps retrying for 30 minutes. After that, or
-after Stop, press Run again and each lecture picks up where it left off: a
+after Stop, press Transcribe again and each lecture picks up where it left off: a
 half-done upload continues from the bytes already on the cluster, and a job
 that was already submitted keeps running on its own and isn't submitted
 again. Only the results are downloaded.

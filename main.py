@@ -51,7 +51,7 @@ def list_pdfs(dir_path: str) -> None:
         print(f"      - \"{f.name}\"")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Build one summary PDF from a course's lectures + exercises.")
     parser.add_argument("--course-dir", type=str, help="Path to a course folder containing Lectures/Exercises subfolders - auto-discovers units, no YAML needed")
     parser.add_argument("--course", type=str, help="Path to a course YAML config, e.g. courses/data_science.yaml")
@@ -65,7 +65,7 @@ def main() -> None:
     parser.add_argument("--fresh-pdf", action="store_true", help="Don't carry the highlights and notes made in the previous summary PDF into the new one")
     parser.add_argument("--instructions", type=str, help='Extra instructions for the model, e.g. "Explain unfamiliar words in a footnote"')
     parser.add_argument("--list-pdfs", type=str, metavar="DIR", help="List PDFs in DIR formatted for a course YAML, then exit")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.list_pdfs:
         list_pdfs(args.list_pdfs)

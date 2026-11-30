@@ -11,6 +11,7 @@ import yaml
 from pypdf import PdfReader
 
 from . import pdf_utils
+from .paths import data_dir
 from .prompts import (BOOK_PROMPT_VERSION, PROMPT_VERSION, TRANSCRIPT_ONLY_PROMPT_VERSION, TRANSCRIPT_PROMPT_VERSION,
                       TRANSCRIPT_SHARED_PROMPT_VERSION)
 
@@ -201,7 +202,7 @@ def discover_course_config(
     exercises_dir = _find_subdir(course_dir, _EXERCISE_DIR_NAMES) or (course_dir / "Exercises")
     exams_dir = _find_subdir(course_dir, _EXAM_DIR_NAMES)
     output_dir = Path(output_root).resolve() / course_name if output_root else (
-        Path(__file__).parent.parent / "output" / course_name
+        data_dir() / course_name
     )
 
     def pdfs_in(d: Path) -> List[Path]:
@@ -334,7 +335,7 @@ def discover_book_config(
         raise ValueError(f"{book_path.name} has chapters 1-{len(ranges)}, no chapter {unknown}")
 
     output_dir = Path(output_root).resolve() / book_path.stem if output_root else (
-        Path(__file__).parent.parent / "output" / book_path.stem
+        data_dir() / book_path.stem
     )
     chapters_dir = output_dir / "cache" / "chapters"
     chapters_dir.mkdir(parents=True, exist_ok=True)
