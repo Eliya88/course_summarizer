@@ -19,7 +19,7 @@ def windows_converters(monkeypatch):
     monkeypatch.setattr(slides, "MAC", False)
 
 
-def test_mac_tries_powerpoint_then_keynote_then_libreoffice(tmp_path, monkeypatch):
+def test_mac_tries_keynote_then_powerpoint_then_libreoffice(tmp_path, monkeypatch):
     tried = []
 
     def fail(name):
@@ -29,13 +29,13 @@ def test_mac_tries_powerpoint_then_keynote_then_libreoffice(tmp_path, monkeypatc
         return convert
 
     monkeypatch.setattr(slides, "MAC", True)
-    monkeypatch.setattr(slides, "_mac_powerpoint", fail("powerpoint"))
-    monkeypatch.setattr(slides, "_keynote", lambda deck, pdf: (tried.append("keynote"), pdf.write_bytes(b"%PDF")))
+    monkeypatch.setattr(slides, "_keynote", fail("keynote"))
+    monkeypatch.setattr(slides, "_mac_powerpoint", lambda deck, pdf: (tried.append("powerpoint"), pdf.write_bytes(b"%PDF")))
     monkeypatch.setattr(slides, "_libreoffice", fail("libreoffice"))
     deck = tmp_path / "L1.pptx"
     deck.write_bytes(b"x")
     assert slides.to_pdf(deck, tmp_path / "out").read_bytes() == b"%PDF"
-    assert tried == ["powerpoint", "keynote"]
+    assert tried == ["keynote", "powerpoint"]
 
 
 @pytest.fixture
