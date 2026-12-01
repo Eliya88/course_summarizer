@@ -73,8 +73,11 @@ struct CourseScan: Equatable {
     var isValid: Bool { !lectures.isEmpty || !exercises.isEmpty || !transcripts.isEmpty }
     var decks: Int { lectures.filter { !$0.lowercased().hasSuffix(".pdf") }.count }
 
-    /// "L3 - Intro.pdf" -> 3, like src/config.py's lecture_numbers.
-    var lectureNumbers: [Int?] { lectures.map { Self.lectureKeys(($0 as NSString).deletingPathExtension).first } }
+    /// Each lecture's number, like src/config.py's lecture_numbers: the number its name starts with
+    /// ("L3 - Intro.pdf", "Lecture 3.pdf", "הרצאה 3.pdf" are 3), else its place in the list.
+    var lectureNumbers: [Int?] {
+        lectures.enumerated().map { i, f in Self.lectureKeys((f as NSString).deletingPathExtension).first ?? (i + 1) }
+    }
 
     /// Lectures that have a transcript joined to them (same lecture number).
     func hasTranscript(_ lecture: String) -> Bool {
@@ -94,14 +97,16 @@ struct CourseScan: Equatable {
         s.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespaces).lowercased()
     }
 
-    /// src/config.py _lecture_keys: "L1 - Intro" -> [1], "L1-3" -> [1,2,3], "L1,3" -> [1,3].
+    /// src/config.py _lecture_keys: "L1 - Intro" / "Lecture 1" / "הרצאה 1" -> [1], "L1-3" -> [1,2,3],
+    /// "L1,3" -> [1,3]; no leading number -> [].
+    private static let keyPattern = try! NSRegularExpression(
+        pattern: #"^\s*(?:L(?:ec(?:ture)?)?|lesson|class|week|הרצאה|שיעור|שבוע)?\s*[_.#-]?\s*(\d+(?:[-,]L?\d+)*)"#,
+        options: [.caseInsensitive])
+
     static func lectureKeys(_ stem: String) -> [Int] {
-        let chars = Array(stem.trimmingCharacters(in: .whitespaces))
-        var i = 0
-        if i < chars.count, chars[i] == "L" || chars[i] == "l" { i += 1 }
-        while i < chars.count, chars[i] == " " { i += 1 }
-        var spec = ""
-        while i < chars.count, chars[i].isNumber || "-,Ll".contains(chars[i]) { spec.append(chars[i]); i += 1 }
+        let ns = stem as NSString
+        guard let m = keyPattern.firstMatch(in: stem, range: NSRange(location: 0, length: ns.length)) else { return [] }
+        let spec = ns.substring(with: m.range(at: 1))
         var keys: [Int] = []
         for piece in spec.split(separator: ",") {
             let ends = piece.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "Ll"))) }

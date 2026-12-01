@@ -167,7 +167,7 @@ CLUSTER_FILES = ("submit.sh", "transcribe.sbatch", "transcribe.py", "setup.sh")
 # a cluster address can hand each connection to a different login node (slurm.bgu.ac.il does),
 # and pgrep only sees the node it runs on, while the home folder is shared by all of them.
 # Run from the cluster folder.
-_RUNNING = "find logs/setup.alive -mmin -2 2>/dev/null | grep -q ."
+_RUNNING = "{ [ ! -f logs/setup.rc ] && find logs/setup.alive -mmin -2 2>/dev/null | grep -q .; }"
 SETUP = {
     # make the folder; say so if a setup is already running there, so the files aren't replaced under it
     "prepare": "mkdir -p {dir}/logs {dir}/.incoming && cd {dir} && if " + _RUNNING + "; then echo running; else echo ready; fi",

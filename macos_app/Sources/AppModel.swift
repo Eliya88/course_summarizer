@@ -108,6 +108,23 @@ final class AppModel: ObservableObject {
         return c.lectureNumbers[index].map(wanted.contains) ?? false
     }
 
+    /// Clicking a lecture in the chapter list: add it to or drop it from the range box,
+    /// written back as e.g. "1-2,5" (empty again when every lecture is picked).
+    func toggleLecture(_ index: Int) {
+        guard let c = course, let n = c.lectureNumbers[index] else { return }
+        let all = Set(c.lectureNumbers.compactMap { $0 })
+        var picked = rangeNumbers ?? all
+        if picked.contains(n) { picked.remove(n) } else { picked.insert(n) }
+        picked.formIntersection(all)
+        if picked == all { lectureRange = ""; return }
+        guard !picked.isEmpty else { lectureRange = ""; return }
+        var runs: [(Int, Int)] = []
+        for k in picked.sorted() {
+            if let last = runs.last, k == last.1 + 1 { runs[runs.count - 1].1 = k } else { runs.append((k, k)) }
+        }
+        lectureRange = runs.map { $0.0 == $0.1 ? "\($0.0)" : "\($0.0)-\($0.1)" }.joined(separator: ",")
+    }
+
     var unitsToRun: Int {
         guard let c = course else { return 0 }
         let lectures = c.lectures.indices.filter(isLectureSelected).count

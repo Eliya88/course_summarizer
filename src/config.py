@@ -269,10 +269,14 @@ def discover_course_config(
     )
 
 
+# Words a lecture file may start with before its number: "Lecture 1 - Intro", "Lec_02", "הרצאה 3".
+_LECTURE_WORD = r"(?:L(?:ec(?:ture)?)?|lesson|class|week|הרצאה|שיעור|שבוע)?"
+
+
 def _lecture_keys(stem: str) -> list:
-    """"L1 - Intro" and "L1" have keys [1], "L1-3" or "L1-L3" [1, 2, 3], "L1,3" [1, 3];
-    a name with no leading number is its own key."""
-    m = re.match(r"\s*L?\s*(\d+(?:[-,]L?\d+)*)", stem, re.I)
+    """"L1 - Intro", "Lecture 1 - Intro", "הרצאה 1" and "L1" have keys [1], "L1-3" or "L1-L3"
+    [1, 2, 3], "L1,3" [1, 3]; a name with no leading number is its own key."""
+    m = re.match(r"\s*" + _LECTURE_WORD + r"\s*[_.#-]?\s*(\d+(?:[-,]L?\d+)*)", stem, re.I)
     if not m:
         return [stem.strip().lower()]
     keys = []
@@ -342,15 +346,19 @@ def parse_chapters(spec: str) -> List[int]:
 
 
 def parse_range(spec: str, last: int) -> List[int]:
-    """'3' -> [3], '3-5' -> [3, 4, 5], '3-' -> 3 to `last` (the course's last lecture)."""
-    m = re.fullmatch(r"\s*[Ll]?(\d+)\s*(?:(-)\s*[Ll]?(\d*))?\s*", spec)
-    if not m:
-        raise ValueError(f"Bad lecture range {spec!r}, expected e.g. 3, 3-5 or 3- (3 to the end)")
-    first = int(m[1])
-    end = first if not m[2] else int(m[3]) if m[3] else max(last, first)
-    if end < first:
-        raise ValueError(f"Bad lecture range {spec!r}: {end} comes before {first}")
-    return list(range(first, end + 1))
+    """'3' -> [3], '3-5' -> [3, 4, 5], '3-' -> 3 to `last` (the course's last lecture),
+    '1,3-4' -> [1, 3, 4] (the macOS app's chapter list picks lectures this way)."""
+    numbers: set = set()
+    for piece in spec.split(","):
+        m = re.fullmatch(r"\s*[Ll]?(\d+)\s*(?:(-)\s*[Ll]?(\d*))?\s*", piece)
+        if not m:
+            raise ValueError(f"Bad lecture range {spec!r}, expected e.g. 3, 3-5, 3- (3 to the end) or 1,3-4")
+        first = int(m[1])
+        end = first if not m[2] else int(m[3]) if m[3] else max(last, first)
+        if end < first:
+            raise ValueError(f"Bad lecture range {spec!r}: {end} comes before {first}")
+        numbers.update(range(first, end + 1))
+    return sorted(numbers)
 
 
 def lecture_numbers(units: List[Unit]) -> List[Optional[int]]:
@@ -368,9 +376,15 @@ def lecture_numbers(units: List[Unit]) -> List[Optional[int]]:
 
 
 def range_label(numbers: List[int]) -> str:
-    """[3] -> 'L3', [3, 4, 5] -> 'L3-5': the lectures a range run made, for its file name and title."""
-    first, last = min(numbers), max(numbers)
-    return f"L{first}" if first == last else f"L{first}-{last}"
+    """[3] -> 'L3', [3, 4, 5] -> 'L3-5', [1, 3, 4] -> 'L1,3-4': the lectures a range run made,
+    for its file name and title."""
+    runs: list = []
+    for n in sorted(set(numbers)):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return "L" + ",".join(f"{a}" if a == b else f"{a}-{b}" for a, b in runs)
 
 
 def discover_book_config(

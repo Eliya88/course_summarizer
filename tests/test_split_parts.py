@@ -189,6 +189,8 @@ def test_lecture_keys_read_ranges():
     assert config._lecture_keys("L1-3") == config._lecture_keys("L1-L3") == [1, 2, 3]
     assert config._lecture_keys("L1,3") == [1, 3]
     assert config._lecture_keys("Intro") == ["intro"]
+    assert config._lecture_keys("Lecture 1 - Intro") == config._lecture_keys("lec_01") == [1]
+    assert config._lecture_keys("הרצאה 3") == [3]
 
 
 def test_a_recording_named_for_a_range_goes_to_each_deck(tmp_path, monkeypatch):

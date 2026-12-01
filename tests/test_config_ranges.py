@@ -15,12 +15,14 @@ from src.config import Unit, lecture_numbers, parse_range, range_label
     (" 3 - 5 ", 12, [3, 4, 5]),
     ("10-", 12, [10, 11, 12]),
     ("5-", 3, [5]),  # an open range past the last lecture is just its first one
+    ("3,5", 12, [3, 5]),
+    ("1, 3-4", 12, [1, 3, 4]),
 ])
 def test_parse_range(spec, last, expected):
     assert parse_range(spec, last) == expected
 
 
-@pytest.mark.parametrize("spec", ["", "a", "3,5", "5-3", "-3"])
+@pytest.mark.parametrize("spec", ["", "a", "3,", "5-3", "-3"])
 def test_parse_range_rejects(spec):
     with pytest.raises(ValueError):
         parse_range(spec, 12)
@@ -29,6 +31,7 @@ def test_parse_range_rejects(spec):
 def test_range_label():
     assert range_label([3]) == "L3"
     assert range_label([5, 3, 4]) == "L3-5"
+    assert range_label([1, 3, 4]) == "L1,3-4"
 
 
 def test_lecture_numbers_from_names_else_place():

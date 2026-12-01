@@ -94,12 +94,12 @@ struct ControlsColumn: View {
 struct ChaptersList: View {
     @EnvironmentObject var model: AppModel
 
-    private var chapters: [(name: String, file: String, exercise: Bool)] {
+    /// Every lecture (picked or not, so it can be clicked back in), then the exercises when included.
+    private var chapters: [(name: String, file: String, exercise: Bool, lecture: Int?)] {
         guard let c = model.course else { return [] }
-        var out = c.lectures.enumerated().filter { model.isLectureSelected($0.offset) }
-            .map { (unitName(forPDF: $0.element, exercise: false), $0.element, false) }
+        var out = c.lectures.enumerated().map { (unitName(forPDF: $0.element, exercise: false), $0.element, false, Optional($0.offset)) }
         if model.withExercises && model.rangeNumbers == nil {
-            out += c.exercises.map { (unitName(forPDF: $0, exercise: true), $0, true) }
+            out += c.exercises.map { (unitName(forPDF: $0, exercise: true), $0, true, nil) }
         }
         return out
     }
@@ -108,6 +108,12 @@ struct ChaptersList: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("פרקים").font(.headline)
+                if model.course != nil && !model.isRunning {
+                    Text("לחץ על הרצאה כדי לבחור / לבטל").font(.caption).foregroundStyle(.secondary)
+                    if model.rangeNumbers != nil {
+                        Button("בחר הכל") { model.lectureRange = "" }.buttonStyle(.link).font(.caption)
+                    }
+                }
                 Spacer()
                 if model.isRunning || model.runCost > 0 {
                     Label("עלות הריצה: \(AppModel.money(model.runCost))", systemImage: "dollarsign.circle")
@@ -120,7 +126,8 @@ struct ChaptersList: View {
                 ScrollView {
                     VStack(spacing: 2) {
                         ForEach(Array(chapters.enumerated()), id: \.offset) { i, ch in
-                            row(i + 1, ch.name, ch.file, ch.exercise)
+                            row(ch.lecture.flatMap { model.course?.lectureNumbers[$0] } ?? (i + 1),
+                                ch.name, ch.file, ch.exercise, lecture: ch.lecture)
                         }
                     }
                 }
@@ -129,15 +136,17 @@ struct ChaptersList: View {
         }
     }
 
-    private func row(_ n: Int, _ name: String, _ file: String, _ exercise: Bool) -> some View {
+    private func row(_ n: Int, _ name: String, _ file: String, _ exercise: Bool, lecture: Int?) -> some View {
         let state = model.chapterState(named: name)
         let done = state?.done == true
         let active = model.isRunning && state != nil && !done
+        let picked = lecture.map(model.isLectureSelected) ?? true
         let transcript = !exercise && model.course?.hasTranscript(file) == true
         return HStack(spacing: 10) {
             Group {
                 if done { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                 else if active { ProgressView().controlSize(.small) }
+                else if picked { Image(systemName: "checkmark.circle.fill").foregroundStyle(.orange) }
                 else { Image(systemName: "circle").foregroundStyle(.tertiary) }
             }
             .frame(width: 18)
@@ -154,7 +163,11 @@ struct ChaptersList: View {
             Text(file).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
         }
         .padding(.vertical, 5).padding(.horizontal, 8)
+        .opacity(picked || model.isRunning ? 1 : 0.45)
         .background(RoundedRectangle(cornerRadius: 6).fill(active ? Color.orange.opacity(0.12) : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture { if let lecture, !model.isRunning { model.toggleLecture(lecture) } }
+        .help(lecture == nil || model.isRunning ? "" : (picked ? "לחץ כדי לא לסכם את ההרצאה הזו" : "לחץ כדי לסכם את ההרצאה הזו"))
     }
 }
 
