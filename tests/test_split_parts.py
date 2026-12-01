@@ -248,7 +248,9 @@ def test_run_overlaps_units_and_keeps_their_order(monkeypatch, capsys):
     course = SimpleNamespace(book=False, course_name="C", units=[Unit(name=n) for n in "ABC"])
     assert pipeline.run(course)[1:] == ["A", "B", "C"]
     lines = capsys.readouterr().out.splitlines()
-    assert sorted(lines) == ["[1] start A", "[2] start B", "[3] start C"]
+    assert sorted(lines) == ["[1] [pipeline] Finished unit 'A'", "[1] start A",
+                             "[2] [pipeline] Finished unit 'B'", "[2] start B",
+                             "[3] [pipeline] Finished unit 'C'", "[3] start C"]
 
 
 def test_rebuild_skips_the_cache_only_for_the_numbered_units(monkeypatch):
