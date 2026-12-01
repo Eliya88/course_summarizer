@@ -15,10 +15,10 @@ from src.transcribe import CONNECTION, JOBS, Cluster, check_cluster, missing_too
 
 from . import theme
 from .state import AppState, in_thread
-from .summary_page import KEYS_URL
 from .widgets import Banner, Card, PathField, Segmented, button, field, label, row
 
 REPO_URL = "https://github.com/Eliya88/course_summarizer"
+KEYS_URL = "https://console.anthropic.com/settings/keys"
 RELEASES_API = "https://api.github.com/repos/Eliya88/course_summarizer/releases/latest"
 
 
@@ -55,7 +55,7 @@ class SettingsPage(QWidget):
         lay.setSpacing(16)
 
         # API key
-        key = Card("Anthropic API key", None)
+        key = Card("Anthropic API key", None, "Summaries are written by Claude, through your own Anthropic account: paste an API key here (it starts with sk-ant-). Save and test checks it with one tiny request. Add credit under Billing on console.anthropic.com.")
         self.key_state = label("", tone="muted", wrap=True)
         key.body.addWidget(self.key_state)
         self.key = QLineEdit()
@@ -75,8 +75,8 @@ class SettingsPage(QWidget):
         lay.addWidget(key)
 
         # Courses folder
-        folder = Card("Courses folder", "The folder with one subfolder per course. Both Summarize and Transcribe "
-                                        "pick their course from it.")
+        folder = Card("Courses folder", None, "The folder with one subfolder per course. Both Summarize and "
+                                              "Transcribe pick their course from it.")
         self.base = PathField("folder", "Choose a folder")
         self.base.setText(state.base)
         self.base.picked.connect(state.set_base)
@@ -86,7 +86,7 @@ class SettingsPage(QWidget):
         lay.addWidget(folder)
 
         # Appearance
-        look = Card("Appearance")
+        look = Card("Appearance", None, "Light or dark colors. System follows the Windows setting.")
         self.theme = Segmented([("System", "system"), ("Light", "light"), ("Dark", "dark")],
                                settings.get("theme", "system"))
         self.theme.changed.connect(self._set_theme)

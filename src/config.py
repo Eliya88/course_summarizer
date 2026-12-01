@@ -10,7 +10,7 @@ from typing import List, Optional
 import yaml
 from pypdf import PdfReader
 
-from . import pdf_utils
+from . import pdf_utils, slides
 from .paths import data_dir
 from .prompts import (BOOK_PROMPT_VERSION, PROMPT_VERSION, TRANSCRIPT_ONLY_PROMPT_VERSION, TRANSCRIPT_PROMPT_VERSION,
                       TRANSCRIPT_SHARED_PROMPT_VERSION)
@@ -27,6 +27,8 @@ _EXAM_DIR_NAMES = {
     "tests", "test", "exams", "exam", "past exams", "previous exams",
     "מבחנים", "מבחנים קודמים", "בחינות",
 }
+# Lecture files, in the order one wins over another with the same name.
+SLIDE_SUFFIXES = (".pdf", ".pptx", ".ppt")
 # Lecture-recording transcripts (.txt), looked for anywhere under the course.
 _TRANSCRIPT_DIR_NAMES = {"transcript", "transcripts", "transcipts", "תמלול", "תמלולים"}
 
@@ -174,6 +176,24 @@ def load_course_config(yaml_path: Path) -> CourseConfig:
     )
 
 
+def slide_files(d: Path) -> List[Path]:
+    """The lecture files in d, natural-sorted: PDFs and PowerPoint decks (.pptx, .ppt). A deck
+    with a same-named PDF beside it is left out (the PDF wins, then .pptx over .ppt). A leading
+    "_" skips a file (e.g. rename a duplicate to "_exercises.pdf"), and so does PowerPoint's
+    "~$" lock file."""
+    if not d.exists():
+        return []
+    best: dict = {}
+    for p in d.iterdir():
+        rank = SLIDE_SUFFIXES.index(p.suffix.lower()) if p.suffix.lower() in SLIDE_SUFFIXES else -1
+        if rank < 0 or not p.is_file() or p.stem.startswith(("_", "~$")):
+            continue
+        key = p.stem.lower()
+        if key not in best or rank < SLIDE_SUFFIXES.index(best[key].suffix.lower()):
+            best[key] = p
+    return sorted(best.values(), key=lambda p: _natural_key(p.stem))
+
+
 def _find_subdir(course_dir: Path, candidate_names: set) -> Optional[Path]:
     for child in sorted(course_dir.iterdir()):
         if child.is_dir() and child.name.lower() in candidate_names:
@@ -205,28 +225,30 @@ def discover_course_config(
         data_dir() / course_name
     )
 
-    def pdfs_in(d: Path) -> List[Path]:
-        if not d.exists():
-            return []
-        # A leading underscore excludes a file (e.g. rename a duplicate/merged
-        # PDF to "_exercises.pdf" to skip it without deleting it).
-        return sorted(
-            (p for p in d.glob("*.pdf") if not p.stem.startswith("_")),
-            key=lambda p: _natural_key(p.stem),
-        )
+    def slides_in(d: Path, kind: str) -> List[str]:
+        """The unit files in d: a PDF's name, or for a PowerPoint deck the absolute path of the
+        PDF made from it (lectures_dir / an absolute path is that path)."""
+        decks = slide_files(d)
+        out = []
+        for p in decks:
+            if p.suffix.lower() == ".pdf":
+                out.append(p.name)
+            else:
+                out.append(str(slides.to_pdf(p, output_dir / "cache" / "slides" / kind)))
+        return out
 
     units = [
-        Unit(name=_clean_unit_name(p.stem), lecture_files=[p.name])
-        for p in pdfs_in(lectures_dir)
+        Unit(name=_clean_unit_name(Path(f).stem), lecture_files=[f])
+        for f in slides_in(lectures_dir, "lectures")
     ]
     units += [
-        Unit(name=f"{_clean_unit_name(p.stem)} (Exercise)", exercise_files=[p.name])
-        for p in pdfs_in(exercises_dir)
+        Unit(name=f"{_clean_unit_name(Path(f).stem)} (Exercise)", exercise_files=[f])
+        for f in slides_in(exercises_dir, "exercises")
     ]
 
     if not units:
         raise ValueError(
-            f"No PDFs found under {lectures_dir} or {exercises_dir}. "
+            f"No PDF or PowerPoint files found under {lectures_dir} or {exercises_dir}. "
             f"Expected a course folder with a Lectures and/or Exercises subfolder."
         )
 
@@ -311,6 +333,38 @@ def parse_chapters(spec: str) -> List[int]:
             raise ValueError(f"Bad number list {spec!r}, expected e.g. 1-5 or 1,3,5")
         chapters += range(int(first), int(last or first) + 1)
     return sorted(set(chapters))
+
+
+def parse_range(spec: str, last: int) -> List[int]:
+    """'3' -> [3], '3-5' -> [3, 4, 5], '3-' -> 3 to `last` (the course's last lecture)."""
+    m = re.fullmatch(r"\s*[Ll]?(\d+)\s*(?:(-)\s*[Ll]?(\d*))?\s*", spec)
+    if not m:
+        raise ValueError(f"Bad lecture range {spec!r}, expected e.g. 3, 3-5 or 3- (3 to the end)")
+    first = int(m[1])
+    end = first if not m[2] else int(m[3]) if m[3] else max(last, first)
+    if end < first:
+        raise ValueError(f"Bad lecture range {spec!r}: {end} comes before {first}")
+    return list(range(first, end + 1))
+
+
+def lecture_numbers(units: List[Unit]) -> List[Optional[int]]:
+    """Each unit's lecture number: the number its first file's name starts with ("L3 - Intro.pdf"
+    is 3), else its place among the lecture units. An exercise unit whose name has no number
+    has none. Lecture ranges and --rebuild both go by these."""
+    numbers, place = [], 0
+    for u in units:
+        files = u.lecture_files or u.transcript_files
+        place += bool(files)
+        f = (files or u.exercise_files or [""])[0]
+        key = _lecture_keys(Path(f).stem)[0] if f else None
+        numbers.append(key if isinstance(key, int) else place if files else None)
+    return numbers
+
+
+def range_label(numbers: List[int]) -> str:
+    """[3] -> 'L3', [3, 4, 5] -> 'L3-5': the lectures a range run made, for its file name and title."""
+    first, last = min(numbers), max(numbers)
+    return f"L{first}" if first == last else f"L{first}-{last}"
 
 
 def discover_book_config(

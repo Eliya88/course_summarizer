@@ -380,18 +380,31 @@ def process_unit(client, course: CourseConfig, unit: Unit, digest: str, use_cach
     return markdown
 
 
+def is_cached(course: CourseConfig, unit: Unit) -> bool:
+    """Whether the unit has a saved summary (so building from it needs no Claude call)."""
+    return _unit_cache_path(course, unit).exists()
+
+
 def run(course: CourseConfig, use_cache: bool = True, with_tests: bool = False,
-        rebuild: frozenset = frozenset()) -> List[str]:
+        rebuild: frozenset = frozenset(), select: Optional[List[int]] = None,
+        cached_only: bool = False, title: Optional[str] = None) -> List[str]:
     """Runs every unit and returns a list of top-level Markdown sections
     (cover page first, then one per unit) - kept separate so the PDF builder
     can insert a page break between each one.
 
     With `with_tests`, each unit also gets a past-exam practice question
-    appended, provided the course has an exams folder to draw from. Units
-    numbered in `rebuild` (1-based, as in the log) skip the cache."""
-    client = claude_client.make_client()
+    appended, provided the course has an exams folder to draw from. `select`
+    picks the units to make (1-based places in course.units; all when None)
+    while the course digest still covers them all; they're numbered 1, 2, ...
+    in the log. Units whose place is in `rebuild` skip the cache.
+    `cached_only` builds from saved results with no Claude client, so the
+    caller passes only units that have one (see is_cached); a missing exam
+    page is left out. `title` is the cover's title (the course name if None)."""
+    client = None if cached_only else claude_client.make_client()
     # A book's chapters are too long to resend as a digest on every call.
-    digest = "" if course.book else build_course_context(course)
+    digest = "" if course.book or cached_only else build_course_context(course)
+    places = [n for n in range(1, len(course.units) + 1) if select is None or n in select]
+    units = [course.units[n - 1] for n in places]
 
     exam_files, exam_fp = [], ""
     if with_tests:
@@ -401,16 +414,17 @@ def run(course: CourseConfig, use_cache: bool = True, with_tests: bool = False,
                   f"({course.exams_dir or 'no exams folder'}) - continuing without exam pages.")
         else:
             exam_fp = fingerprint(exam_paths, prompts.EXAM_PROMPT_VERSION)[:12]
-            log(f"[pipeline] Uploading {len(exam_paths)} past-exam PDF(s) from {course.exams_dir.name}...")
-            for p in exam_paths:
-                log(f"  Uploading {p.name}...")
-                exam_files.append(claude_client.pdf_document(p))
+            if not cached_only:
+                log(f"[pipeline] Uploading {len(exam_paths)} past-exam PDF(s) from {course.exams_dir.name}...")
+                for p in exam_paths:
+                    log(f"  Uploading {p.name}...")
+                    exam_files.append(claude_client.pdf_document(p))
 
-    def one_unit(n: int, unit: Unit) -> str:
+    def one_unit(n: int, place: int, unit: Unit) -> str:
         set_unit(n)
-        cached = use_cache and n not in rebuild
+        cached = use_cache and place not in rebuild
         markdown = process_unit(client, course, unit, digest, use_cache=cached)
-        if exam_files:
+        if exam_fp and (exam_files or _exam_cache_path(course, unit, exam_fp).exists()):
             exam_block = generate_exam_block(
                 client, course, unit, markdown, exam_files, exam_fp, use_cache=cached
             )
@@ -423,12 +437,12 @@ def run(course: CourseConfig, use_cache: bool = True, with_tests: bool = False,
     # ones not started yet; the ones running finish and get cached.
     pool = ThreadPoolExecutor(max_workers=UNIT_WORKERS)
     try:
-        unit_markdowns = list(pool.map(one_unit, range(1, len(course.units) + 1), course.units))
+        unit_markdowns = list(pool.map(one_unit, range(1, len(units) + 1), places, units))
     finally:
         pool.shutdown(cancel_futures=True)
 
-    cover = f"# {course.course_name}\n## סיכום קורס\n\n" + "## תוכן עניינים\n\n" + "\n".join(
-        f"@@TOC@@ {i}|{u.name}" for i, u in enumerate(course.units, start=1)
+    cover = f"# {title or course.course_name}\n## סיכום קורס\n\n" + "## תוכן עניינים\n\n" + "\n".join(
+        f"@@TOC@@ {i}|{u.name}" for i, u in enumerate(units, start=1)
     )
 
     return [cover, *unit_markdowns]

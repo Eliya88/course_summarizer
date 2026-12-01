@@ -15,11 +15,40 @@ from src.paths import FROZEN, REPO, data_dir, summary_command
 from src.progress import Progress
 
 from . import theme
-from .state import AppState, in_thread
-from .widgets import (Card, CourseCombo, PathField, RunPanel, Segmented, ToggleRow, button, field, label, row)
+from .state import AppState
+from .widgets import (Card, CourseCombo, PathField, RunPanel, Segmented, ToggleRow, button, field, info_badge,
+                      label, row)
 
 OUTPUT_RE = re.compile(r"^(?:Copied to|Done\. Wrote): (.+\.pdf)\s*$")
-KEYS_URL = "https://console.anthropic.com/settings/keys"
+SKIPPED = "Skipped (not summarized yet): "
+
+# What each row is and what to put there: the (!) next to it shows this on hover.
+HELP = {
+    "course": "A folder in your courses folder. Put the lecture slides in its Lectures subfolder, as PDF or "
+              "PowerPoint (.pptx, .ppt) files; PowerPoint files are turned into PDFs once and reused. "
+              "Check folders creates any missing subfolders (Lectures, Exercises, Exams, Recordings).",
+    "lectures": "Which lectures to summarize. Leave empty for all of them, or give one (3), a range (3-5) or "
+                "3- for lecture 3 to the end. The numbers come from the file names (L3 - Intro.pdf is lecture 3). "
+                "A range gets its own PDF, e.g. NLP_summary_L3-5.pdf.",
+    "book": "A textbook PDF. Its chapters are found from the PDF's bookmarks.",
+    "chapters": "The chapter numbers to summarize: one (4), a range (1-5) or a list (1,3,5).",
+    "focus": "Optional: an assignment PDF. The summary goes deep on what the assignment needs.",
+    "exercises": "Also summarize the exercise and tutorial units, not just the lectures.",
+    "tests": "After each chapter, add a question from the course's past exams with a worked solution. "
+             "Needs an Exams folder in the course.",
+    "keep": "Carry the highlights and notes you made in the current summary PDF into the new one. "
+            "Ones on text that changed can't be placed; they stay in a saved copy of the old PDF.",
+    "open": "Open the summary in your PDF reader as soon as it's ready.",
+    "instructions": "Anything extra the summary should do, in your own words, "
+                    "e.g. \"Explain unfamiliar words in a footnote\". Changing it makes every lecture again.",
+    "rebuild": "Lecture numbers to write again from scratch, e.g. 3 or 2,4. The rest come from what's saved, "
+               "so only these cost API calls.",
+    "no_cache": "Ignore every saved result and write every lecture again. Each lecture is a new API call, "
+                "so this costs the most.",
+    "combine": "After summarizing lectures in parts (L1-4, L5-8, …), press this to make one PDF of the whole "
+               "course from what's already been summarized. Nothing is sent to Claude, it takes seconds, and "
+               "your highlights from the part PDFs come along. Lectures you haven't summarized yet are left out.",
+}
 
 
 def log_path() -> Path:
@@ -34,18 +63,8 @@ class WelcomeCard(Card):
         self.state = state
         self.key_title = label("1   Your Anthropic API key", "big")
         self.body.addWidget(self.key_title)
-        self.body.addWidget(label(
-            f'Create one at <a href="{KEYS_URL}">console.anthropic.com</a> (API keys), and add credit under '
-            "Billing. It's saved in Windows Credential Manager, not in a file.", "hint", wrap=True))
-        self.body.itemAt(self.body.count() - 1).widget().setOpenExternalLinks(True)
-        self.key = QLineEdit()
-        self.key.setEchoMode(QLineEdit.Password)
-        self.key.setPlaceholderText("sk-ant-…")
-        self.save_btn = button("Save key", "primary", self._save_key)
-        self.key.returnPressed.connect(self._save_key)
-        self.body.addLayout(row(self.key, self.save_btn))
-        self.key_result = label(wrap=True)
-        self.body.addWidget(self.key_result)
+        self.body.addWidget(label("It's saved in Windows Credential Manager, not in a file.", "hint", wrap=True))
+        self.body.addLayout(row(button("Open Settings", on_click=lambda: state.navigate.emit("settings")), None))
         self.body.addSpacing(6)
         self.folder_title = label("2   Your courses folder", "big")
         self.body.addWidget(self.folder_title)
@@ -56,36 +75,9 @@ class WelcomeCard(Card):
         state.key_changed.connect(self.refresh)
         self.refresh()
 
-    def _save_key(self) -> None:
-        key = self.key.text().strip()
-        if not key:
-            return
-        self.save_btn.setEnabled(False)
-        self._show("Checking the key…", "muted")
-        in_thread(lambda: api_key.check(key), lambda result: self._checked(key, result))
-
-    def _checked(self, key: str, result) -> None:
-        self.save_btn.setEnabled(True)
-        ok, msg = result if isinstance(result, tuple) else (False, str(result))
-        if not ok:
-            self._show(msg, "danger")
-            return
-        try:
-            api_key.save(key)
-        except Exception as e:  # noqa: BLE001
-            self._show(str(e), "danger")
-            return
-        self.key.clear()
-        self._show("Saved. " + msg, "success")
-        self.state.key_changed.emit()
-
-    def _show(self, text: str, tone: str) -> None:
-        self.key_result.setText(text)
-        theme.restyle(self.key_result, tone=tone)
-
     def refresh(self) -> None:
         has_key, has_base = bool(api_key.get()), bool(self.state.base)
-        self.key_title.setText(("✓   " if has_key else "1   ") + "Your Anthropic API key")
+        self.key_title.setText(("✓   " if has_key else "1   ") + "Your Anthropic API key — add it in Settings")
         self.folder_title.setText(("✓   " if has_base else "2   ") + "Your courses folder")
         self.setVisible(not (has_key and has_base))
 
@@ -116,8 +108,13 @@ class SummaryPage(QWidget):
         self.course_panel = QWidget()
         cp = QVBoxLayout(self.course_panel)
         cp.setContentsMargins(0, 4, 0, 0)
+        cp.setSpacing(12)
         cp.addLayout(field("Course", row(self.course, button("Check folders", on_click=self._check_folders)),
-                           "A folder in your courses folder, with the lecture PDFs in a Lectures subfolder."))
+                           HELP["course"]))
+        self.lectures = QLineEdit(self.saved.get("lectures", ""))
+        self.lectures.setPlaceholderText("All — or 3, 3-5, 3-")
+        self.lectures.setMaximumWidth(220)
+        cp.addLayout(field("Lectures", self.lectures, HELP["lectures"]))
         source.body.addWidget(self.course_panel)
 
         self.book_panel = QWidget()
@@ -126,23 +123,22 @@ class SummaryPage(QWidget):
         bp.setSpacing(12)
         self.book = PathField("pdf", "The textbook PDF", start=lambda: state.base)
         self.book.setText(self.saved.get("book", ""))
-        bp.addLayout(field("Book PDF", self.book, "Its chapters are found from the PDF's bookmarks."))
+        bp.addLayout(field("Book PDF", self.book, HELP["book"]))
         self.chapters = QLineEdit(self.saved.get("chapters", ""))
         self.chapters.setPlaceholderText("e.g. 1-5 or 1,3,5")
         self.chapters.setMaximumWidth(220)
-        bp.addLayout(field("Chapters", self.chapters))
+        bp.addLayout(field("Chapters", self.chapters, HELP["chapters"]))
         self.focus = PathField("pdf", "Optional", start=lambda: state.base)
-        bp.addLayout(field("Focus PDF", self.focus, "An assignment the summary should go deep on. Optional."))
+        bp.addLayout(field("Focus PDF", self.focus, HELP["focus"]))
         source.body.addWidget(self.book_panel)
         lay.addWidget(source)
 
         options = Card("Options")
-        self.exercises = ToggleRow("Include exercises", "Also summarize exercise and tutorial units")
-        self.tests = ToggleRow("Add past-exam practice", "A worked question from the course's past exams after "
-                                                         "each chapter (needs an Exams folder)")
-        self.keep = ToggleRow("Keep my highlights", "Carry the highlights and notes in the current PDF into the new one",
-                              True)
-        self.open_when_ready = ToggleRow("Open the PDF when it's ready", "", bool(settings.get("open_when_ready")))
+        self.exercises = ToggleRow("Include exercises", HELP["exercises"])
+        self.tests = ToggleRow("Add past-exam practice", HELP["tests"])
+        self.keep = ToggleRow("Keep my highlights", HELP["keep"], True)
+        self.open_when_ready = ToggleRow("Open the PDF when it's ready", HELP["open"],
+                                         bool(settings.get("open_when_ready")))
         self.open_when_ready.toggle.toggled.connect(lambda on: settings.save(open_when_ready=on))
         for w in (self.exercises, self.tests, self.keep, self.open_when_ready):
             options.body.addWidget(w)
@@ -154,25 +150,29 @@ class SummaryPage(QWidget):
         av.setSpacing(12)
         self.instructions = QLineEdit()
         self.instructions.setPlaceholderText('e.g. "Explain unfamiliar words in a footnote"')
-        av.addLayout(field("Extra instructions", self.instructions))
+        av.addLayout(field("Extra instructions", self.instructions, HELP["instructions"]))
         self.rebuild = QLineEdit()
         self.rebuild.setPlaceholderText("e.g. 3 or 2,4")
         self.rebuild.setMaximumWidth(220)
-        av.addLayout(field("Make again", self.rebuild, "Lecture numbers to write again, ignoring what's saved."))
-        self.no_cache = ToggleRow("Make everything again", "Ignore every saved result (new API calls for every lecture)")
+        av.addLayout(field("Make again", self.rebuild, HELP["rebuild"]))
+        self.no_cache = ToggleRow("Make everything again", HELP["no_cache"])
         av.addWidget(self.no_cache)
         self.advanced.hide()
         options.body.addWidget(self.advanced)
         lay.addWidget(options)
 
         self.panel = RunPanel("Make summary")
-        self.panel.run_btn.clicked.connect(self.start)
+        self.panel.run_btn.clicked.connect(lambda: self.start())
         self.panel.stop_btn.clicked.connect(self.stop)
         self.open_btn = button("Open PDF", icon="", on_click=self._open)
         self.folder_btn = button("Show in folder", icon="", on_click=self._reveal)
         for b in (self.open_btn, self.folder_btn):
             b.hide()
             self.panel.extra.addWidget(b)
+        self.combine_btn = button("Combine into one PDF", on_click=lambda: self.start(["--combine"]))
+        self.combine_info = info_badge(HELP["combine"])
+        self.panel.extra.addWidget(self.combine_btn)
+        self.panel.extra.addWidget(self.combine_info)
         self.panel.set_progress(0, "")
         lay.addWidget(self.panel)
         lay.addStretch(1)
@@ -186,6 +186,8 @@ class SummaryPage(QWidget):
     def _sync_mode(self, mode: str) -> None:
         self.course_panel.setVisible(mode == "course")
         self.book_panel.setVisible(mode == "book")
+        self.combine_btn.setVisible(mode == "course")
+        self.combine_info.setVisible(mode == "course")
 
     def _toggle_advanced(self) -> None:
         self.advanced.setVisible(not self.advanced.isVisible())
@@ -207,10 +209,13 @@ class SummaryPage(QWidget):
         course.mkdir(parents=True, exist_ok=True)
         made = ensure_course_folders(course)
         self.course.set_course(name)
+        where = "Put the lecture PDFs or PowerPoint files in Lectures."
         self.panel.banner.show_message("success", "Created " + ", ".join(str(d.relative_to(course)) for d in made)
-                                       if made else "All the course's folders are in place.")
+                                       + ". " + where if made else "All the course's folders are in place. " + where)
 
-    def _args(self) -> list[str] | None:
+    def _args(self, combine: bool = False) -> list[str] | None:
+        """main.py's arguments for the form, or None after showing what's missing. Combine builds from
+        what's already summarized, so the range and the make-again options don't apply to it."""
         if self.mode.value() == "course":
             name = self.course.currentText().strip()
             course = Path(self.state.base, name)
@@ -221,6 +226,8 @@ class SummaryPage(QWidget):
                 self._error(f"No course folder at {course}." if name else "Choose a course.")
                 return None
             args = ["--course-dir", str(course)]
+            if self.lectures.text().strip() and not combine:
+                args += ["--lectures", self.lectures.text().strip()]
         else:
             if not Path(self.book.text()).is_file():
                 self._error("Choose the book PDF.")
@@ -236,13 +243,13 @@ class SummaryPage(QWidget):
                 args += ["--focus", self.focus.text()]
         if self.instructions.text().strip():
             args += ["--instructions", self.instructions.text().strip()]
-        if self.rebuild.text().strip():
+        if self.rebuild.text().strip() and not combine:
             args += ["--rebuild", self.rebuild.text().strip()]
         if not self.keep.isChecked():
             args.append("--fresh-pdf")
         for toggle, flag in ((self.exercises, "--with-exercises"), (self.tests, "--with-tests"),
                              (self.no_cache, "--no-cache")):
-            if toggle.isChecked():
+            if toggle.isChecked() and not (combine and flag == "--no-cache"):
                 args.append(flag)
         return args
 
@@ -250,18 +257,22 @@ class SummaryPage(QWidget):
     def busy(self) -> bool:
         return self.proc is not None
 
-    def start(self) -> None:
+    def start(self, extra_args: list[str] = ()) -> None:
+        """Runs main.py with the form's arguments plus extra_args (["--combine"] for Combine)."""
         if self.proc:
             return
         self.panel.banner.hide()
-        if not api_key.get():
+        combine = "--combine" in extra_args
+        if not combine and not api_key.get():  # Combine makes no Claude calls
             self._error("Add your Anthropic API key first.", [("Open Settings", lambda: self.state.navigate.emit("settings"))])
             return
-        args = self._args()
+        args = self._args(combine)
         if args is None:
             return
+        args += list(extra_args)
         settings.save(summary={"mode": self.mode.value(), "course": self.course.currentText().strip(),
-                               "book": self.book.text(), "chapters": self.chapters.text().strip()})
+                               "book": self.book.text(), "chapters": self.chapters.text().strip(),
+                               "lectures": self.lectures.text().strip()})
         self.output: list[str] = []
         self.buffer = b""
         self.pdf_path: str | None = None
@@ -271,6 +282,7 @@ class SummaryPage(QWidget):
         self.open_btn.hide()
         self.folder_btn.hide()
         self.panel.running(True)
+        self.combine_btn.setEnabled(False)
         self.panel.set_status("Running", "accent")
 
         cmd = summary_command()
@@ -322,6 +334,7 @@ class SummaryPage(QWidget):
         self.proc.deleteLater()
         self.proc = None
         self.panel.running(False)
+        self.combine_btn.setEnabled(True)
         log_path().write_text("".join(self.output), encoding="utf-8")
         took = self._elapsed()
         if code == 0 and status == QProcess.NormalExit:
@@ -332,6 +345,8 @@ class SummaryPage(QWidget):
                 self.folder_btn.show()
                 if self.open_when_ready.isChecked():
                     os.startfile(self.pdf_path)
+            if skipped := next((ln.strip() for ln in self.output if ln.startswith(SKIPPED)), None):
+                self.panel.banner.show_message("info", skipped)
             self.state.notify("Summary ready", Path(self.pdf_path).name if self.pdf_path else "Done")
         elif self.stopped:
             self.panel.set_progress(None, "Stopped")
