@@ -26,7 +26,7 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 echo "• bundling Python engine"
 cp "$HERE/Info.plist" "$APP/Contents/"
 cp "$HERE/Resources/setup_env.sh" "$APP/Contents/Resources/"
-cp -R "$ROOT/main.py" "$ROOT/requirements.txt" "$ROOT/src" "$ROOT/assets" "$APP/Contents/Resources/engine/"
+cp -R "$ROOT/main.py" "$ROOT/transcribe_cli.py" "$ROOT/requirements.txt" "$ROOT/src" "$ROOT/assets" "$ROOT/cluster" "$APP/Contents/Resources/engine/"
 find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
 
 echo "• signing (ad-hoc)"

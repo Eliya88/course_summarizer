@@ -4,10 +4,15 @@ import SwiftUI
 struct MainWindowView: View {
     @EnvironmentObject var model: AppModel
     enum Tab: String, CaseIterable, Identifiable {
-        case summarize = "סיכום", costs = "עלויות", settings = "הגדרות"
+        case summarize = "סיכום", transcribe = "תמלול", costs = "עלויות", settings = "הגדרות"
         var id: String { rawValue }
         var icon: String {
-            switch self { case .summarize: return "sparkles"; case .costs: return "dollarsign.circle"; case .settings: return "gearshape" }
+            switch self {
+            case .summarize: return "sparkles"
+            case .transcribe: return "waveform"
+            case .costs: return "dollarsign.circle"
+            case .settings: return "gearshape"
+            }
         }
     }
     @State private var tab: Tab = .summarize
@@ -21,6 +26,7 @@ struct MainWindowView: View {
         } detail: {
             switch tab {
             case .summarize: SummarizeScreen()
+            case .transcribe: TranscribeScreen().environmentObject(TranscribeModel.shared)
             case .costs: CostsScreen()
             case .settings:
                 ScrollView { SettingsView(close: { tab = .summarize }).padding(24).frame(maxWidth: 480) }

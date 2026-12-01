@@ -141,13 +141,14 @@ struct CourseScan: Equatable {
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         }
         // Transcripts: a Transcripts/תמלולים folder anywhere under the course.
-        var transcriptsDir: URL?
+        // Like config.py: every match under the course, sorted by path, first one wins.
+        var found: [URL] = []
         if let walker = fm.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
             for case let u as URL in walker where isDir(u) && transcriptNames.contains(norm(u.lastPathComponent)) {
-                transcriptsDir = u
-                break
+                found.append(u)
             }
         }
+        let transcriptsDir = found.min { $0.path < $1.path }
         let examsDir = subdir(examNames)
         let cacheDir = Paths.outputRoot.appendingPathComponent(url.lastPathComponent).appendingPathComponent("cache")
         let cached = ((try? fm.contentsOfDirectory(atPath: cacheDir.path)) ?? []).filter { $0.hasPrefix("unit_") }.count

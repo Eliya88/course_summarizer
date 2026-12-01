@@ -65,6 +65,7 @@ struct PanelView: View {
 
     @ViewBuilder private var content: some View {
         ControlsColumn()
+        TranscribeBadge()
         if case .failed = model.env { LogView(lines: model.log) }
     }
 
@@ -466,6 +467,26 @@ struct SettingsView: View {
                 Button("סגור") { close() }.keyboardShortcut(.cancelAction)
             }
             .font(.callout)
+        }
+    }
+}
+
+/// One line in the menu bar panel while recordings are being transcribed.
+struct TranscribeBadge: View {
+    @ObservedObject var tr = TranscribeModel.shared
+    var body: some View {
+        if tr.isRunning {
+            Button { WindowManager.shared.show() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform").foregroundStyle(.orange)
+                    Text("מתמלל \(tr.recordings.filter(\.done).count)/\(tr.recordings.count) הקלטות בקלאסטר")
+                        .font(.caption)
+                    Spacer()
+                    ProgressView(value: tr.overall).frame(width: 70)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 }

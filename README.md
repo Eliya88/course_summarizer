@@ -87,9 +87,12 @@ skipped). Caches and the cost log (`usage_log.jsonl`) live there under
 `output/` (via `COURSE_SUMMARIZER_DATA`), and the final PDF is still copied
 into the course folder. Re-run `build.sh` after changing the Python code.
 PowerPoint lectures are converted with PowerPoint for Mac, Keynote or
-LibreOffice, whichever is installed. Transcribing recordings (the Slurm
-cluster) is only in the Qt app; transcripts (`.txt`) already in a
-`Transcripts`/`תמלולים` folder are used either way.
+LibreOffice, whichever is installed. The window's Transcribe tab runs the same
+cluster transcription as the Qt app (through `transcribe_cli.py`): pick the ssh
+host from `~/.ssh/config`, press Set up cluster once, then Transcribe. Only the
+VPN is needed - jobs are submitted with `sbatch` from the login node, no
+`sinteractive`. New transcripts go into the course's existing transcripts
+folder when it has one.
 
 ## Run from source
 
