@@ -41,8 +41,34 @@ unit's source filenames + modified-times, so re-running after editing one
 config or adding one new lecture doesn't re-call the API for units that
 didn't change. Use `--no-cache` to force a full re-run.
 
+## macOS menu bar app
+
+`macos_app/` holds a native menu bar app (SwiftUI, no Dock icon) that wraps
+the same pipeline: drag a course folder onto it, pick options, and it runs in
+the background with live progress, a notification when the PDF is ready, and
+the API key kept in the Keychain.
+
+```
+./macos_app/build.sh            # builds and installs /Applications/Course Summarizer.app
+```
+
+Needs the Xcode Command Line Tools. The app ships its own copy of `main.py`
++ `src/`; on first launch it creates a private Python env in
+`~/Library/Application Support/CourseSummarizer/venv` (with `uv` if
+installed, else `python3 -m venv`). Output and cache also live there under
+`output/`, and the final PDF is still copied into the course folder.
+Re-run `build.sh` after changing the Python code.
+
 ## Setup
 
+macOS / Linux:
+```
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Windows:
 ```
 py -3.12 -m venv .venv
 .venv\Scripts\activate
@@ -58,7 +84,8 @@ https://console.anthropic.com - Settings > Billing.
 ### Option A: point at a course folder (no config file needed)
 
 If a course folder has a `Lectures` subfolder and/or an `Exercises` subfolder
-(matching is case-insensitive and also accepts "Exrecises", "Tutorials"),
+(matching is case-insensitive and also accepts "Exrecises", "Tutorials",
+and Hebrew names: `הרצאות`/`שקפים` for lectures, `תרגולים`/`תרגילים` for exercises),
 just run:
 
 ```

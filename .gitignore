@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 output/
 API_KEY.txt
+macos_app/build/

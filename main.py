@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import shutil
 import sys
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from src.config import discover_course_config, load_course_config
 from src.pdf_builder import build_pdf
 from src.pipeline import run
+from src import usage
 
 
 def list_pdfs(dir_path: str) -> None:
@@ -47,6 +49,8 @@ def main() -> None:
     parser.add_argument("--refresh-context", action="store_true", help="Rebuild the full-course text digest even if unchanged")
     parser.add_argument("--with-exercises", action="store_true", help="Also summarize exercise/tutorial units (lectures only by default)")
     parser.add_argument("--with-tests", action="store_true", help="After each chapter, add a practice page with a question from the course's past exams and a worked solution (needs an exams folder in the course directory)")
+    parser.add_argument("--model", type=str, help="Override the Claude model (default: claude-haiku-5-5, or the YAML's model:)")
+    parser.add_argument("--output-root", type=str, help="Folder that holds per-course output + cache (default: ./output)")
     parser.add_argument("--list-pdfs", type=str, metavar="DIR", help="List PDFs in DIR formatted for a course YAML, then exit")
     args = parser.parse_args()
 
@@ -60,9 +64,16 @@ def main() -> None:
     load_dotenv()
 
     if args.course_dir:
-        course = discover_course_config(Path(args.course_dir))
+        course = discover_course_config(
+            Path(args.course_dir),
+            output_root=Path(args.output_root).expanduser() if args.output_root else None,
+        )
     else:
         course = load_course_config(Path(args.course))
+        if args.output_root:
+            course.output_dir = Path(args.output_root).expanduser().resolve() / course.course_name
+    if args.model:
+        course.model = args.model
 
     if not args.with_exercises:
         excluded = [u for u in course.units if not u.lecture_files]
@@ -76,25 +87,44 @@ def main() -> None:
         print(f"  [--with-tests] flag: {n_exams} past-exam PDF(s) from "
               f"{course.exams_dir if course.exams_dir else 'no exams folder found'}")
 
-    sections = run(
-        course,
-        use_cache=not args.no_cache,
-        force_context=args.refresh_context,
-        with_tests=args.with_tests,
-    )
+    started = time.time()
+    status, final_pdf = "failed", None
+    try:
+        sections = run(
+            course,
+            use_cache=not args.no_cache,
+            force_context=args.refresh_context,
+            with_tests=args.with_tests,
+        )
 
-    output_path = course.output_dir / f"{course.course_name.replace(' ', '_')}_exam_prep.pdf"
-    build_pdf(
-        sections,
-        output_path,
-        course_name=course.course_name,
-        chapter_titles=[u.name for u in course.units],
-    )
-    print(f"\nDone. Wrote: {output_path}")
-    if args.course_dir:
-        copy_path = shutil.copy2(output_path, Path(args.course_dir))
-        print(f"Copied to: {copy_path}")
-
+        output_path = course.output_dir / f"{course.course_name.replace(' ', '_')}_exam_prep.pdf"
+        build_pdf(
+            sections,
+            output_path,
+            course_name=course.course_name,
+            chapter_titles=[u.name for u in course.units],
+        )
+        print(f"\nDone. Wrote: {output_path}")
+        final_pdf = str(output_path)
+        if args.course_dir:
+            copy_path = shutil.copy2(output_path, Path(args.course_dir))
+            final_pdf = str(copy_path)
+            print(f"Copied to: {copy_path}")
+        status = "done"
+    except KeyboardInterrupt:
+        status = "cancelled"
+        raise
+    finally:
+        # Every run is logged - a failed or cancelled one still cost money.
+        usage.write_log(
+            course.output_dir.parent / "usage_log.jsonl",
+            course=course.course_name,
+            course_dir=str(Path(args.course_dir).resolve()) if args.course_dir else str(course.root_dir),
+            model=course.model,
+            status=status,
+            started=started,
+            pdf=final_pdf,
+        )
 
 if __name__ == "__main__":
     main()

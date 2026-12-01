@@ -1,5 +1,12 @@
-.\.venv\Scripts\python.exe main.py --course-dir "<path_to_course_dir>"
+macOS / Linux:
+.venv/bin/python main.py --course-dir "<path_to_course_dir>"
 
+Example:
+.venv/bin/python main.py --course-dir "$HOME/Documents/Courses/2027/Semester A/LLMs"
+
+
+Windows:
+.\.venv\Scripts\python.exe main.py --course-dir "<path_to_course_dir>"
 
 Example:
 .\.venv\Scripts\python.exe main.py --course-dir "C:\Users\user\Documents\Courses\2027\Semester A\LLM's"
@@ -12,3 +19,5 @@ Flag	Effect
 --refresh-context	              rebuild the full-course cross-reference digest
 --with-exercises	              also summarize exercise/tutorial chapters (lectures only by default)
 --with-tests	                      add a past-exam practice page after each chapter (needs an exams folder)
+--model claude-sonnet-5-5             use a different Claude model
+--output-root "~/somewhere"           where the output/ and cache/ folders live (default: ./output)

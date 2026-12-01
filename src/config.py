@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
@@ -16,8 +17,10 @@ DEFAULT_MODEL = "claude-haiku-5-5"
 # Folder-name spellings we'll recognize when auto-discovering a course from
 # a plain directory (case-insensitive), so no YAML is needed for the common
 # case of "one folder with a Lectures subfolder and an Exercises subfolder".
-_LECTURE_DIR_NAMES = {"lectures", "lecture", "slides"}
-_EXERCISE_DIR_NAMES = {"exercises", "exercise", "exrecises", "tutorials", "tutorial"}
+_LECTURE_DIR_NAMES = {"lectures", "lecture", "slides",
+                      "הרצאות", "הרצאה", "שקפים", "מצגות"}
+_EXERCISE_DIR_NAMES = {"exercises", "exercise", "exrecises", "tutorials", "tutorial",
+                       "תרגולים", "תרגול", "תרגילים", "תרגיל"}
 # Past-exam folders, used only when --with-tests is passed.
 _EXAM_DIR_NAMES = {
     "tests", "test", "exams", "exam", "past exams", "previous exams",
@@ -136,7 +139,10 @@ def load_course_config(yaml_path: Path) -> CourseConfig:
 
 def _find_subdir(course_dir: Path, candidate_names: set) -> Optional[Path]:
     for child in sorted(course_dir.iterdir()):
-        if child.is_dir() and child.name.lower() in candidate_names:
+        # NFC + strip: macOS can hand back decomposed Unicode, and a stray
+        # trailing space in a Hebrew folder name is easy to miss.
+        name = unicodedata.normalize("NFC", child.name).strip().lower()
+        if child.is_dir() and name in candidate_names:
             return child
     return None
 

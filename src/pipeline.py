@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 from typing import List, Optional
 
-from . import claude_client, pdf_utils, prompts
+from . import claude_client, pdf_utils, prompts, usage
 from .config import CourseConfig, Unit
 from .course_context import build_course_context
 
@@ -237,6 +237,7 @@ def run(course: CourseConfig, use_cache: bool = True, force_context: bool = Fals
 
     unit_markdowns = []
     for unit in course.units:
+        usage.set_unit(unit.name)
         markdown = process_unit(client, course, unit, digest, use_cache=use_cache)
         if exam_files:
             exam_block = generate_exam_block(
@@ -245,6 +246,7 @@ def run(course: CourseConfig, use_cache: bool = True, force_context: bool = Fals
             if exam_block:
                 markdown = markdown + "\n\n" + exam_block
         unit_markdowns.append(markdown)
+    usage.set_unit(None)
 
     cover = f"# {course.course_name}\n## סיכום קורס\n\n" + "## תוכן עניינים\n\n" + "\n".join(
         f"@@TOC@@ {i}|{u.name}" for i, u in enumerate(course.units, start=1)

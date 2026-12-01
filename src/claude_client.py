@@ -10,6 +10,8 @@ from typing import List
 
 import anthropic
 
+from . import usage as usage_log
+
 # Hard ceiling per HTTP request, so a stalled connection fails loudly
 # instead of hanging forever.
 REQUEST_TIMEOUT_S = 10 * 60
@@ -73,6 +75,7 @@ class Chat:
         except Exception:
             self.messages.pop()  # keep history valid if the caller retries
             raise
+        usage_log.record(self.model, getattr(response, "usage", None))
         # Full content, not just the text: thinking blocks must be sent back.
         self.messages.append({"role": "assistant", "content": response.content})
         return response
