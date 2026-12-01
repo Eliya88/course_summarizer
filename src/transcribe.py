@@ -163,7 +163,11 @@ CLUSTER_FILES = ("submit.sh", "transcribe.sbatch", "transcribe.py", "setup.sh")
 # "Set up cluster" steps. setup.sh runs detached (like the jobs), so a dropped VPN or a closed
 # window doesn't stop the ~3 GB model download; the window just watches its log.
 # `[s]etup` keeps pgrep from matching the command that runs pgrep.
-_RUNNING = "pgrep -u \"$(id -u)\" -f 'bash -l [s]etup.sh' > /dev/null"
+# "Is setup.sh running?" is read off a heartbeat file the setup touches every 20 s, not pgrep:
+# a cluster address can hand each connection to a different login node (slurm.bgu.ac.il does),
+# and pgrep only sees the node it runs on, while the home folder is shared by all of them.
+# Run from the cluster folder.
+_RUNNING = "find logs/setup.alive -mmin -2 2>/dev/null | grep -q ."
 SETUP = {
     # make the folder; say so if a setup is already running there, so the files aren't replaced under it
     "prepare": "mkdir -p {dir}/logs {dir}/.incoming && cd {dir} && if " + _RUNNING + "; then echo running; else echo ready; fi",
@@ -173,7 +177,8 @@ SETUP = {
     "start": r"""cd {dir} || exit 1
 mv -f .incoming/* . && rmdir .incoming || exit 1
 rm -f logs/setup.rc
-{env}setsid nohup bash -c "bash -l setup.sh > logs/setup.log 2>&1; echo \$? > logs/setup.rc" > /dev/null 2>&1 < /dev/null &
+touch logs/setup.alive
+{env}setsid nohup bash -c "(while [ ! -f logs/setup.rc ] && kill -0 \$\$ 2>/dev/null; do touch logs/setup.alive; sleep 20; done) & bash -l setup.sh > logs/setup.log 2>&1; echo \$? > logs/setup.rc" > /dev/null 2>&1 < /dev/null &
 echo started""",
     # first line: setup.sh's exit code, or "-" while it runs (or "lost" if it died without one);
     # then the log's last lines, with download progress bars (\r) split into lines

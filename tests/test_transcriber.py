@@ -84,7 +84,7 @@ def test_set_up_cluster_uploads_lf_scripts_then_watches_setup(monkeypatch, tmp_p
 
     def fake_ssh(cluster, script, timeout=60):
         sent.append(script)
-        out = ("ready" if "pgrep" in script and "mkdir" in script else "started" if "setsid" in script
+        out = ("ready" if "setup.alive" in script and "mkdir" in script else "started" if "setsid" in script
                else "ok" if "sbatch" in script else next(polls))
         return subprocess.CompletedProcess([], 0, out, "")
 
