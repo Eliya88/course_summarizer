@@ -72,12 +72,29 @@ final class TranscribeModel: ObservableObject {
         return out
     }
 
-    func loadConfig() {
+    func loadConfig(then next: (() -> Void)? = nil) {
         runCLI(["config"], busyAs: nil) { tag, json in
             guard tag == "CONFIG", let d = json as? [String: Any] else { return }
             self.apply(d)
             if self.host.isEmpty, let guess = self.sshHosts.first(where: { $0.contains("bgu") || $0.contains("slurm") }) {
                 self.host = guess
+            }
+        } onExit: { _ in next?() }
+    }
+
+    /// Opening the Transcribe tab: reload the saved settings and connect, so with the VPN up
+    /// the tab is ready without pressing anything. Only reads; nothing is saved here.
+    func autoConnect() {
+        guard busy.isEmpty else { return }
+        loadConfig {
+            guard !self.host.isEmpty, self.busy.isEmpty else { return }
+            self.clusterOK = nil
+            self.clusterStatus = "מתחבר לקלאסטר..."
+            self.runCLI(["check"], busyAs: "check") { tag, json in
+                if tag == "RESULT", let d = json as? [String: Any] {
+                    self.clusterOK = d["ok"] as? Bool
+                    self.clusterStatus = Self.hebrew(d["message"] as? String ?? "")
+                }
             }
         }
     }
@@ -289,6 +306,12 @@ final class TranscribeModel: ObservableObject {
         }
         let table: [(String, String)] = [
             ("Connected. The cluster folder is set up.", "מחובר ✓ הקלאסטר מוכן לתמלול."),
+            ("Connected. Set up cluster is still running there (the model download takes 10-30 min); check again in a few minutes.",
+             "מחובר. ההתקנה החד-פעמית עוד רצה בקלאסטר (הורדת המודל לוקחת 10–30 דק׳) — בדוק שוב בעוד כמה דקות."),
+            ("Connected, but the Whisper env or model isn't there yet. Press Set up cluster.",
+             "מחובר, אבל סביבת התמלול או המודל עוד לא מותקנים. לחץ \"הגדר קלאסטר\"."),
+            ("Connected, but there's no transcription folder yet. Press Set up cluster.",
+             "מחובר, אבל הקלאסטר עוד לא הוגדר. לחץ \"הגדר קלאסטר (פעם אחת)\"."),
             ("Converting to mp3", "ממיר ל-mp3"),
             ("Uploading the cluster code", "מעלה את הקוד לקלאסטר"),
             ("Uploading", "מעלה לקלאסטר"),

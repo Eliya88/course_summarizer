@@ -20,7 +20,10 @@ struct TranscribeScreen: View {
             .padding(24)
             .frame(maxWidth: 820, alignment: .leading)
         }
-        .onAppear { tr.refresh(course: model.course?.url) }
+        .onAppear {
+            tr.autoConnect()
+            tr.refresh(course: model.course?.url)
+        }
         .onChange(of: model.course?.url) { _, url in tr.refresh(course: url) }
     }
 
@@ -57,9 +60,11 @@ struct TranscribeScreen: View {
                         }
                     }
                 }
-                GridRow { Text("משתמש"); field("ריק אם מוגדר ב-~/.ssh/config", $tr.user) }
-                GridRow { Text("קובץ מפתח"); field("ריק אם מוגדר ב-~/.ssh/config", $tr.key) }
+                GridRow { Text("שם משתמש"); field("לא חובה", $tr.user) }
+                GridRow { Text("קובץ מפתח"); field("לא חובה", $tr.key) }
             }
+            Text("שם המשתמש בקלאסטר ומפתח ה-SSH כבר מוגדרים אצלך במק תחת השם שבשדה \"שרת\", כך שלא חייבים למלא אותם — מספיק שה-VPN מחובר. החיבור נבדק אוטומטית כשנכנסים ללשונית.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             DisclosureGroup("הגדרות מתקדמות (Slurm)", isExpanded: $advanced) {
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                     GridRow { Text("תיקייה בקלאסטר"); field("transcription", $tr.folder) }

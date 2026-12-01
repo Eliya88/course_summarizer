@@ -499,7 +499,11 @@ def check_cluster(cluster: Cluster) -> tuple[bool, str]:
     folder = cluster.sh(cluster.folder)
     script = (f"cd {folder} 2>/dev/null || {{ echo nofolder; exit 0; }}; "
               "[ -f submit.sh ] && [ -f transcribe.sbatch ] && [ -f transcribe.py ] || { echo noscripts; exit 0; }; "
-              "command -v sbatch > /dev/null || { echo noslurm; exit 0; }; echo ok")
+              "command -v sbatch > /dev/null || { echo noslurm; exit 0; }; "
+              # setup.sh still going (heartbeat), or not run through yet: no env or no model
+              + _RUNNING + " && { echo settingup; exit 0; }; "
+              + f"[ -x {cluster.sh(cluster.env) if cluster.env else '\"$HOME\"/.conda/envs/whisper'}/bin/python ] "
+              "&& [ -f models/ivrit-large-v3/model.bin ] || { echo nomodel; exit 0; }; echo ok")
     try:
         proc = _ssh(cluster, script)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -513,4 +517,7 @@ def check_cluster(cluster: Cluster) -> tuple[bool, str]:
         "noscripts": (False, f"Connected, but {cluster.folder} is missing submit.sh, transcribe.sbatch or "
                              "transcribe.py. Press Set up cluster."),
         "noslurm": (False, "Connected, but sbatch isn't found there: is this a Slurm login node?"),
+        "settingup": (False, "Connected. Set up cluster is still running there (the model download takes "
+                             "10-30 min); check again in a few minutes."),
+        "nomodel": (False, "Connected, but the Whisper env or model isn't there yet. Press Set up cluster."),
     }.get(answer[0], (False, f"Unexpected answer: {proc.stdout.strip()[-300:]}"))
