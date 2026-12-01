@@ -12,7 +12,9 @@ AUDIO=$1
 DIR=${TRANSCRIPTION_DIR:?run this through submit.sh}
 ENV=${WHISPER_ENV:-$HOME/.conda/envs/whisper}
 # The CUDA libraries come from pip (nvidia-cublas-cu12, nvidia-cudnn-cu12) inside the env.
-NV=$(echo "$ENV"/lib/python3.*/site-packages/nvidia)
+# Take one folder: conda envs can hold both lib/python3.11 and a lib/python3.1 link to it, and both
+# in LD_LIBRARY_PATH as "a b" leaves libcublas.so.12 unfound.
+for NV in "$ENV"/lib/python3.*/site-packages/nvidia; do [ -d "$NV/cublas/lib" ] && break; done
 
 export LD_LIBRARY_PATH=$NV/cublas/lib:$NV/cudnn/lib:$LD_LIBRARY_PATH
 export HF_HUB_OFFLINE=1
