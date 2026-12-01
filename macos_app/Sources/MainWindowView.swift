@@ -90,8 +90,11 @@ struct ChaptersList: View {
 
     private var chapters: [(name: String, file: String, exercise: Bool)] {
         guard let c = model.course else { return [] }
-        var out = c.lectures.map { (unitName(forPDF: $0, exercise: false), $0, false) }
-        if model.withExercises { out += c.exercises.map { (unitName(forPDF: $0, exercise: true), $0, true) } }
+        var out = c.lectures.enumerated().filter { model.isLectureSelected($0.offset) }
+            .map { (unitName(forPDF: $0.element, exercise: false), $0.element, false) }
+        if model.withExercises && model.rangeNumbers == nil {
+            out += c.exercises.map { (unitName(forPDF: $0, exercise: true), $0, true) }
+        }
         return out
     }
 
@@ -121,8 +124,10 @@ struct ChaptersList: View {
     }
 
     private func row(_ n: Int, _ name: String, _ file: String, _ exercise: Bool) -> some View {
-        let done = model.completedUnits.contains(name)
-        let active = model.isRunning && model.currentUnit == name
+        let state = model.chapterState(named: name)
+        let done = state?.done == true
+        let active = model.isRunning && state != nil && !done
+        let transcript = !exercise && model.course?.hasTranscript(file) == true
         return HStack(spacing: 10) {
             Group {
                 if done { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
@@ -134,9 +139,12 @@ struct ChaptersList: View {
             Image(systemName: exercise ? "pencil.and.list.clipboard" : "doc.richtext").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).lineLimit(1)
-                if active { Text(model.currentStep).font(.caption).foregroundStyle(.secondary) }
+                if active, let state { Text(state.step).font(.caption).foregroundStyle(.secondary) }
             }
             Spacer()
+            if transcript {
+                Image(systemName: "text.quote").foregroundStyle(.secondary).help("יש תמלול להרצאה הזו — ישולב בסיכום")
+            }
             Text(file).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
         }
         .padding(.vertical, 5).padding(.horizontal, 8)

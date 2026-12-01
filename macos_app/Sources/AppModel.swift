@@ -3,6 +3,16 @@ import Foundation
 import ServiceManagement
 import UserNotifications
 
+/// One chapter's progress while a run is going. Chapters run in parallel
+/// (src/pipeline.py), so each keeps its own step.
+struct ChapterProgress {
+    var name: String
+    var fraction: Double = 0     // 0...1 of this chapter
+    var step: String = "ממתין"
+    var done = false
+    var part = 1, parts = 1
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
@@ -20,19 +30,20 @@ final class AppModel: ObservableObject {
     @Published var withExercises = UserDefaults.standard.bool(forKey: "withExercises") { didSet { save("withExercises", withExercises) } }
     @Published var withTests = UserDefaults.standard.bool(forKey: "withTests") { didSet { save("withTests", withTests) } }
     @Published var noCache = false
-    @Published var refreshContext = false
+    @Published var lectureRange = ""          // "", "3", "3-5", "5-"
+    @Published var instructions = UserDefaults.standard.string(forKey: "instructions") ?? "" { didSet { save("instructions", instructions) } }
     @Published var model = UserDefaults.standard.string(forKey: "model") ?? ClaudeModel.all[0].id { didSet { save("model", model) } }
 
     // Run
     @Published var run: RunState = .idle
+    @Published var runKind = ""
     @Published var log: [String] = []
     @Published var totalUnits = 0
-    @Published var unitsStarted = 0
-    @Published var currentUnit = ""
-    @Published var currentStep = ""
+    @Published var chapters: [Int: ChapterProgress] = [:]
+    @Published var globalStep = ""
+    @Published var buildingPDF = false
     @Published var startedAt: Date?
     @Published var runCost: Double = 0
-    @Published var completedUnits: [String] = []
     @Published var costRecords: [CostRecord] = []
     @Published var outputs: [OutputItem] = {
         guard let d = UserDefaults.standard.data(forKey: "outputs"),
@@ -58,16 +69,49 @@ final class AppModel: ObservableObject {
 
     var isRunning: Bool { run == .running }
 
-    /// 0...1, counting a unit as half-done while it's in progress.
+    /// 0...1: a little for setup, an equal slice per chapter, a little for the PDF.
     var progress: Double {
-        guard totalUnits > 0 else { return 0 }
-        let done = Double(max(unitsStarted - 1, 0)) + (unitsStarted > 0 ? 0.5 : 0)
-        return min(done / Double(totalUnits), 0.99)
+        if buildingPDF { return 0.97 }
+        guard totalUnits > 0 else { return chapters.isEmpty ? 0 : 0.03 }
+        let sum = chapters.values.reduce(0) { $0 + ($1.done ? 1 : $1.fraction) }
+        return min(0.03 + 0.92 * sum / Double(totalUnits), 0.96)
+    }
+
+    var doneCount: Int { chapters.values.filter(\.done).count }
+
+    /// The chapter shown in the menu bar panel: the newest one still running.
+    var activeChapter: ChapterProgress? {
+        chapters.filter { !$0.value.done }.max { $0.key < $1.key }?.value
+    }
+
+    func chapterState(named name: String) -> ChapterProgress? {
+        chapters.values.first { $0.name == name }
+    }
+
+    /// Lecture numbers chosen in the range box, nil when it's empty (= all).
+    var rangeNumbers: Set<Int>? {
+        let spec = lectureRange.trimmingCharacters(in: .whitespaces)
+        guard !spec.isEmpty, let c = course else { return nil }
+        let last = c.lectureNumbers.compactMap { $0 }.max() ?? 0
+        var out = Set<Int>()
+        for piece in spec.split(separator: ",") {
+            let ends = piece.split(separator: "-", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard let a = Int(ends[0]) else { return [] }
+            let b = ends.count > 1 ? (ends[1].isEmpty ? last : (Int(ends[1]) ?? a)) : a
+            if a <= b { out.formUnion(a...b) }
+        }
+        return out
+    }
+
+    func isLectureSelected(_ index: Int) -> Bool {
+        guard let wanted = rangeNumbers, let c = course else { return true }
+        return c.lectureNumbers[index].map(wanted.contains) ?? false
     }
 
     var unitsToRun: Int {
         guard let c = course else { return 0 }
-        return c.lectures.count + (withExercises ? c.exercises.count : 0)
+        let lectures = c.lectures.indices.filter(isLectureSelected).count
+        return lectures + (withExercises && rangeNumbers == nil ? c.exercises.count : 0)
     }
 
     // MARK: Python environment
@@ -77,7 +121,7 @@ final class AppModel: ObservableObject {
         let python = Paths.venvPython
         guard FileManager.default.isExecutableFile(atPath: python.path) else { env = .missing; installEnvironment(); return }
         Task.detached {
-            let ok = Self.runQuick(python.path, ["-c", "import anthropic, pypdf, fpdf, uharfbuzz, yaml, dotenv, matplotlib"])
+            let ok = Self.runQuick(python.path, ["-c", "import anthropic, pypdf, pypdfium2, fpdf, uharfbuzz, yaml, dotenv, matplotlib"])
             await MainActor.run { self.env = ok ? .ready : .missing; if !ok { self.installEnvironment() } }
         }
     }
@@ -124,7 +168,7 @@ final class AppModel: ObservableObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "בחר קורס"
-        panel.message = "בחר תיקיית קורס שמכילה תיקיית הרצאות / Lectures (ואופציונלית תרגולים, מבחנים)"
+        panel.message = "בחר תיקיית קורס שמכילה תיקיית הרצאות / Lectures (ואופציונלית תרגולים, תמלולים, מבחנים)"
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url { selectCourse(url) }
     }
@@ -135,6 +179,7 @@ final class AppModel: ObservableObject {
         recentCourses.insert(url.path, at: 0)
         recentCourses = Array(recentCourses.prefix(6))
         UserDefaults.standard.set(recentCourses, forKey: "recentCourses")
+        lectureRange = ""
         if course?.exams == 0 { withTests = false }
         if course?.exercises.isEmpty == true { withExercises = false }
     }
@@ -144,27 +189,40 @@ final class AppModel: ObservableObject {
     // MARK: Running
 
     func start() {
+        var args: [String] = []
+        if withExercises { args.append("--with-exercises") }
+        if withTests { args.append("--with-tests") }
+        if noCache { args.append("--no-cache") }
+        let range = lectureRange.trimmingCharacters(in: .whitespaces)
+        if !range.isEmpty { args += ["--lectures", range] }
+        let extra = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !extra.isEmpty { args += ["--instructions", extra] }
+        launch(args, kind: range.isEmpty ? "מסכם" : "מסכם הרצאות \(range)")
+    }
+
+    /// One PDF of the whole course from what's already summarized: no Claude calls, no cost.
+    func combine() {
+        launch(["--combine"] + (withTests ? ["--with-tests"] : []) + (withExercises ? ["--with-exercises"] : []),
+               kind: "מאחד ל-PDF אחד")
+    }
+
+    private func launch(_ extraArgs: [String], kind: String) {
         guard let course, course.isValid, env == .ready, let key = Keychain.load() else { return }
         log = []
-        totalUnits = unitsToRun
-        unitsStarted = 0
-        currentUnit = ""
-        currentStep = "מתחיל..."
+        totalUnits = 0
+        chapters = [:]
+        globalStep = "מתחיל..."
+        buildingPDF = false
         wrotePath = nil
         copiedPath = nil
         startedAt = Date()
         runCost = 0
-        completedUnits = []
+        runKind = kind
         run = .running
 
-        var args = [Paths.engine.appendingPathComponent("main.py").path,
+        let args = [Paths.engine.appendingPathComponent("main.py").path,
                     "--course-dir", course.url.path,
-                    "--model", model,
-                    "--output-root", Paths.outputRoot.path]
-        if withExercises { args.append("--with-exercises") }
-        if withTests { args.append("--with-tests") }
-        if noCache { args.append("--no-cache") }
-        if refreshContext { args.append("--refresh-context") }
+                    "--model", model] + extraArgs
 
         let p = Process()
         p.executableURL = Paths.venvPython
@@ -172,13 +230,16 @@ final class AppModel: ObservableObject {
         p.currentDirectoryURL = Paths.engine
         var envVars = ProcessInfo.processInfo.environment
         envVars["ANTHROPIC_API_KEY"] = key
+        envVars["COURSE_SUMMARIZER_DATA"] = Paths.outputRoot.path   // caches + cost log, outside the app bundle
         envVars["PYTHONUNBUFFERED"] = "1"
         envVars["PYTHONDONTWRITEBYTECODE"] = "1"   // keep the signed bundle untouched
         envVars["MPLCONFIGDIR"] = Paths.support.appendingPathComponent("mpl").path
+        // GUI apps start with a bare PATH; LibreOffice/ffmpeg from Homebrew live here.
+        envVars["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         p.environment = envVars
         attachOutput(to: p)
         p.terminationHandler = { proc in
-            Task { @MainActor in self.finish(status: proc.terminationStatus, reason: proc.terminationReason) }
+            Task { @MainActor in self.finish(status: proc.terminationStatus) }
         }
         do { try p.run(); process = p } catch { run = .failed(error.localizedDescription) }
     }
@@ -191,13 +252,14 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { if p.isRunning { p.terminate() } }
     }
 
-    private func finish(status: Int32, reason: Process.TerminationReason) {
+    private func finish(status: Int32) {
         process = nil
         flushBuffer()
         reloadCosts()
-        if run == .cancelled { notify("הסיכום בוטל", course?.name ?? ""); return }
+        rescan()
+        if run == .cancelled { notify("הריצה בוטלה", course?.name ?? ""); return }
         if status == 0, let pdf = copiedPath ?? wrotePath {
-            if !currentUnit.isEmpty, !completedUnits.contains(currentUnit) { completedUnits.append(currentUnit) }
+            for k in chapters.keys { chapters[k]?.done = true }
             run = .finished(pdf)
             outputs.removeAll { $0.path == pdf.path }
             outputs.insert(OutputItem(path: pdf.path, course: course?.name ?? "", date: Date()), at: 0)
@@ -205,9 +267,10 @@ final class AppModel: ObservableObject {
             if let d = try? JSONEncoder().encode(outputs) { UserDefaults.standard.set(d, forKey: "outputs") }
             notify("הסיכום מוכן ✨", "\(course?.name ?? "") • עלות \(Self.money(runCost)) — לחץ לפתיחה", pdf: pdf)
         } else {
-            let lastError = log.last { $0.contains("Error") || $0.contains("error") } ?? "קוד יציאה \(status)"
+            let lastError = log.last { $0.contains("Error") || $0.contains("error:") || $0.hasPrefix("Couldn't") || $0.hasPrefix("Nothing") }
+                ?? log.last ?? "קוד יציאה \(status)"
             run = .failed(Self.friendlyError(lastError))
-            notify("הסיכום נכשל", Self.friendlyError(lastError))
+            notify("הריצה נכשלה", Self.friendlyError(lastError))
         }
     }
 
@@ -216,7 +279,11 @@ final class AppModel: ObservableObject {
         if l.contains("credit balance") { return "אין מספיק קרדיט בחשבון Anthropic. טען קרדיט ב-console.anthropic.com" }
         if l.contains("authentication") || l.contains("401") || l.contains("invalid x-api-key") { return "מפתח ה-API שגוי. עדכן אותו בהגדרות." }
         if l.contains("rate limit") || l.contains("429") { return "חריגה ממגבלת קצב — נסה שוב בעוד כמה דקות." }
-        if l.contains("no pdfs found") { return "לא נמצאו קבצי PDF בתיקיות ההרצאות/התרגולים." }
+        if l.contains("no pdfs found") { return "לא נמצאו קבצי הרצאה בתיקיות ההרצאות/התרגולים." }
+        if l.contains("nothing to combine") { return "אין עדיין מה לאחד — סכם קודם כמה הרצאות." }
+        if l.contains("--lectures") { return "טווח ההרצאות לא תקין או שאין הרצאות בטווח הזה. דוגמאות: 3, 3-5, 5-" }
+        if l.contains("is it open in a pdf reader") { return "קובץ הסיכום פתוח בתוכנה אחרת — סגור אותו והרץ שוב (המטמון יהפוך את זה למהיר)." }
+        if l.contains("install powerpoint") { return "לא הצלחתי להמיר מצגת PowerPoint ל-PDF. שמור את המצגת כ-PDF בתיקיית ההרצאות ונסה שוב." }
         if l.contains("connection") { return "בעיית חיבור לאינטרנט." }
         return line
     }
@@ -248,7 +315,7 @@ final class AppModel: ObservableObject {
     }
 
     private func handle(_ raw: String) {
-        let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !line.isEmpty else { return }
         if line.hasPrefix("@@USAGE@@ ") {
             if let d = line.dropFirst(10).data(using: .utf8),
@@ -257,38 +324,87 @@ final class AppModel: ObservableObject {
             return
         }
         log.append(line)
-        if log.count > 2000 { log.removeFirst(log.count - 2000) }
+        if log.count > 3000 { log.removeFirst(log.count - 3000) }
 
-        if let r = line.range(of: "units: ") , let n = Int(line[r.upperBound...].prefix { $0.isNumber }) {
-            totalUnits = n
-        } else if line.hasPrefix("[pipeline] Processing unit") || line.hasPrefix("[pipeline] Using cached result") {
-            unitsStarted += 1
-            if !currentUnit.isEmpty, !completedUnits.contains(currentUnit) { completedUnits.append(currentUnit) }
-            currentUnit = Self.quoted(line) ?? currentUnit
-            currentStep = line.contains("cached") ? "נטען מהמטמון" : "מתחיל פרק"
+        // "[3] Writing topics ..." -> chapter 3 (src/log.py tags each chapter's lines).
+        if line.hasPrefix("["), let close = line.firstIndex(of: "]"),
+           let n = Int(line[line.index(after: line.startIndex)..<close]) {
+            line = line[line.index(after: close)...].trimmingCharacters(in: .whitespaces)
+            handleChapter(n, line)
+            return
+        }
+
+        if line.hasPrefix("Course:"), let r = line.range(of: "units: "),
+           let v = Int(line[r.upperBound...].prefix { $0.isNumber }) {
+            totalUnits = v
         } else if line.hasPrefix("[course_context]") {
-            currentStep = "בונה תקציר של כל הקורס..."
-        } else if line.hasPrefix("Part ") {
-            currentStep = "מעלה חלק " + (line.split(separator: ":").first.map { String($0.dropFirst(5)) } ?? "")
-        } else if line.hasPrefix("Agenda:") {
-            currentStep = "נבנה תוכן עניינים — " + line.dropFirst(8)
-        } else if line.hasPrefix("Planning") {
-            currentStep = "מתכנן את מבנה הסיכום..."
-        } else if line.hasPrefix("Writing topics") {
-            let nums = line.dropFirst("Writing topics ".count).prefix { $0 != ":" }
-            currentStep = "כותב נושאים \(nums)"
-        } else if line.hasPrefix("Writing glossary") {
-            currentStep = "כותב מילון מושגים..."
-        } else if line.hasPrefix("Looking for a past-exam") {
-            currentStep = "מחפש שאלה ממבחנים קודמים..."
-        } else if line.hasPrefix("[continue]") {
-            currentStep = "התשובה ארוכה — ממשיך..."
+            globalStep = "קורא את כל חומר הקורס..."
+        } else if line.hasPrefix("Transcripts:") {
+            globalStep = "נמצאו תמלולים"
+        } else if line.hasPrefix("converting ") {
+            globalStep = "ממיר מצגת ל-PDF..."
+        } else if line.hasPrefix("[pipeline] Uploading") {
+            globalStep = "מעלה מבחנים קודמים..."
+        } else if line.hasPrefix("Building the PDF") {
+            buildingPDF = true
+            globalStep = "מרכיב את ה-PDF..."
         } else if line.hasPrefix("Done. Wrote: ") {
             wrotePath = URL(fileURLWithPath: String(line.dropFirst("Done. Wrote: ".count)))
-            currentStep = "מרכיב PDF..."
         } else if line.hasPrefix("Copied to: ") {
             copiedPath = URL(fileURLWithPath: String(line.dropFirst("Copied to: ".count)))
         }
+    }
+
+    /// The integers in a line, in order: "Part 1/2:" -> [1, 2].
+    private static func ints(_ s: String) -> [Int] {
+        s.split { !$0.isNumber }.compactMap { Int($0) }
+    }
+
+    private func handleChapter(_ n: Int, _ line: String) {
+        var c = chapters[n] ?? ChapterProgress(name: "פרק \(n)")
+        // Share of the chapter reached at `x` (0...1) through its current part.
+        func through(_ x: Double) -> Double { (Double(c.part - 1) + x) / Double(max(c.parts, 1)) * 0.95 }
+
+        if line.hasPrefix("[pipeline] Processing unit") {
+            c.name = Self.quoted(line) ?? c.name
+            c.step = "מתחיל"
+            c.fraction = 0.02
+        } else if line.hasPrefix("[pipeline] Using cached result") {
+            c.name = Self.quoted(line) ?? c.name
+            c.step = "מהמטמון"
+            c.fraction = 0.95
+        } else if line.hasPrefix("[pipeline] Finished unit") {
+            c.name = Self.quoted(line) ?? c.name
+            c.done = true
+            c.step = "הושלם"
+            c.fraction = 1
+        } else if line.hasPrefix("Part "), case let v = Self.ints(line), v.count >= 2 {
+            c.part = v[0]
+            c.parts = v[1]
+            let cached = line.hasSuffix("using cached result")
+            c.step = cached ? "חלק \(c.part)/\(c.parts) מהמטמון" : "קורא חלק \(c.part)/\(c.parts)"
+            c.fraction = through(cached ? 1 : 0.05)
+        } else if line.hasPrefix("Agenda:") {
+            c.step = "בונה תוכן עניינים"
+            c.fraction = through(0.15)
+        } else if line.hasPrefix("Planning") {
+            c.step = "מתכנן את מבנה הסיכום"
+            c.fraction = through(0.25)
+        } else if line.hasPrefix("Writing topics"), case let v = Self.ints(line), v.count >= 3 {
+            c.step = "כותב נושאים \(v[0])–\(v[1]) מתוך \(v[2])"
+            c.fraction = max(c.fraction, through(0.25 + 0.65 * Double(v[1]) / Double(max(v[2], 1))))
+        } else if line.hasPrefix("Writing glossary") {
+            c.step = "כותב מילון מושגים"
+            c.fraction = through(0.95)
+        } else if line.hasPrefix("Looking for a past-exam") {
+            c.step = "מחפש שאלה ממבחנים קודמים"
+            c.fraction = 0.96
+        } else if line.hasPrefix("[retry]") || line.hasPrefix("[continue]") {
+            c.step = "ממשיך אחרי הפסקה בחיבור..."
+        } else {
+            return
+        }
+        chapters[n] = c
     }
 
     private static func quoted(_ s: String) -> String? {

@@ -61,48 +61,104 @@ enum Keychain {
 /// run will cover before anything is sent to Claude.
 struct CourseScan: Equatable {
     let url: URL
-    let lectures: [String]
+    let lectures: [String]          // .pdf / .pptx / .ppt, natural order
     let exercises: [String]
     let examsFolder: String?
     let exams: Int
+    let transcriptsFolder: String?
+    let transcripts: [String]       // .txt stems
     let cachedUnits: Int
 
     var name: String { url.lastPathComponent }
-    var isValid: Bool { !lectures.isEmpty || !exercises.isEmpty }
+    var isValid: Bool { !lectures.isEmpty || !exercises.isEmpty || !transcripts.isEmpty }
+    var decks: Int { lectures.filter { !$0.lowercased().hasSuffix(".pdf") }.count }
+
+    /// "L3 - Intro.pdf" -> 3, like src/config.py's lecture_numbers.
+    var lectureNumbers: [Int?] { lectures.map { Self.lectureKeys(($0 as NSString).deletingPathExtension).first } }
+
+    /// Lectures that have a transcript joined to them (same lecture number).
+    func hasTranscript(_ lecture: String) -> Bool {
+        let keys = Set(Self.lectureKeys((lecture as NSString).deletingPathExtension))
+        return transcripts.contains { !keys.isDisjoint(with: Self.lectureKeys($0)) }
+    }
 
     private static let lectureNames: Set<String> = ["lectures", "lecture", "slides", "הרצאות", "הרצאה", "שקפים", "מצגות"]
     private static let exerciseNames: Set<String> = ["exercises", "exercise", "exrecises", "tutorials", "tutorial",
                                                      "תרגולים", "תרגול", "תרגילים", "תרגיל"]
     private static let examNames: Set<String> = ["tests", "test", "exams", "exam", "past exams", "previous exams",
                                                  "מבחנים", "מבחנים קודמים", "בחינות"]
+    private static let transcriptNames: Set<String> = ["transcript", "transcripts", "transcipts", "תמלול", "תמלולים"]
+    private static let slideSuffixes = ["pdf", "pptx", "ppt"]   // a PDF wins over a same-named deck
+
+    private static func norm(_ s: String) -> String {
+        s.precomposedStringWithCanonicalMapping.trimmingCharacters(in: .whitespaces).lowercased()
+    }
+
+    /// src/config.py _lecture_keys: "L1 - Intro" -> [1], "L1-3" -> [1,2,3], "L1,3" -> [1,3].
+    static func lectureKeys(_ stem: String) -> [Int] {
+        let chars = Array(stem.trimmingCharacters(in: .whitespaces))
+        var i = 0
+        if i < chars.count, chars[i] == "L" || chars[i] == "l" { i += 1 }
+        while i < chars.count, chars[i] == " " { i += 1 }
+        var spec = ""
+        while i < chars.count, chars[i].isNumber || "-,Ll".contains(chars[i]) { spec.append(chars[i]); i += 1 }
+        var keys: [Int] = []
+        for piece in spec.split(separator: ",") {
+            let ends = piece.split(separator: "-").compactMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "Ll"))) }
+            guard let a = ends.first else { continue }
+            let b = ends.last ?? a
+            keys += a <= b ? Array(a...b) : [a]
+        }
+        return keys
+    }
 
     static func scan(_ url: URL) -> CourseScan {
         let fm = FileManager.default
         let children = ((try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        func isDir(_ u: URL) -> Bool { (try? u.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
 
         func subdir(_ names: Set<String>) -> URL? {
-            children.first {
-                (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true &&
-                names.contains($0.lastPathComponent.precomposedStringWithCanonicalMapping
-                    .trimmingCharacters(in: .whitespaces).lowercased())
-            }
+            children.first { isDir($0) && names.contains(norm($0.lastPathComponent)) }
         }
-        func pdfs(_ dir: URL?) -> [String] {
+        func slides(_ dir: URL?) -> [String] {
+            guard let dir else { return [] }
+            var best: [String: String] = [:]
+            for f in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
+                let ext = (f as NSString).pathExtension.lowercased()
+                guard let rank = slideSuffixes.firstIndex(of: ext), !f.hasPrefix("_"), !f.hasPrefix("~$") else { continue }
+                let key = (f as NSString).deletingPathExtension.lowercased()
+                if let cur = best[key], let curRank = slideSuffixes.firstIndex(of: (cur as NSString).pathExtension.lowercased()),
+                   curRank <= rank { continue }
+                best[key] = f
+            }
+            return best.values.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }
+        func files(_ dir: URL?, ext: String) -> [String] {
             guard let dir else { return [] }
             return ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
-                .filter { $0.lowercased().hasSuffix(".pdf") && !$0.hasPrefix("_") }
+                .filter { $0.lowercased().hasSuffix("." + ext) && !$0.hasPrefix("_") }
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }
+        // Transcripts: a Transcripts/תמלולים folder anywhere under the course.
+        var transcriptsDir: URL?
+        if let walker = fm.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
+            for case let u as URL in walker where isDir(u) && transcriptNames.contains(norm(u.lastPathComponent)) {
+                transcriptsDir = u
+                break
+            }
         }
         let examsDir = subdir(examNames)
         let cacheDir = Paths.outputRoot.appendingPathComponent(url.lastPathComponent).appendingPathComponent("cache")
         let cached = ((try? fm.contentsOfDirectory(atPath: cacheDir.path)) ?? []).filter { $0.hasPrefix("unit_") }.count
 
         return CourseScan(url: url,
-                          lectures: pdfs(subdir(lectureNames)),
-                          exercises: pdfs(subdir(exerciseNames)),
+                          lectures: slides(subdir(lectureNames)),
+                          exercises: slides(subdir(exerciseNames)),
                           examsFolder: examsDir?.lastPathComponent,
-                          exams: pdfs(examsDir).count,
+                          exams: files(examsDir, ext: "pdf").count,
+                          transcriptsFolder: transcriptsDir?.lastPathComponent,
+                          transcripts: files(transcriptsDir, ext: "txt").map { ($0 as NSString).deletingPathExtension },
                           cachedUnits: cached)
     }
 }

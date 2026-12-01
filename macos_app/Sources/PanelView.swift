@@ -218,16 +218,21 @@ struct CourseCard: View {
             }
             if c.isValid {
                 HStack(spacing: 6) {
-                    Chip(icon: "doc.richtext", text: "\(c.lectures.count) הרצאות", on: true)
+                    Chip(icon: "doc.richtext", text: "\(c.lectures.count) הרצאות", on: !c.lectures.isEmpty)
                     Chip(icon: "pencil.and.list.clipboard", text: "\(c.exercises.count) תרגולים", on: !c.exercises.isEmpty)
-                    Chip(icon: "checkmark.seal", text: c.exams > 0 ? "\(c.exams) מבחנים" : "אין מבחנים", on: c.exams > 0)
+                    Chip(icon: "text.quote", text: "\(c.transcripts.count) תמלולים", on: !c.transcripts.isEmpty)
+                    Chip(icon: "checkmark.seal", text: "\(c.exams) מבחנים", on: c.exams > 0)
+                }
+                if c.decks > 0 {
+                    Label("\(c.decks) מצגות PowerPoint יומרו ל-PDF אוטומטית (PowerPoint / Keynote)", systemImage: "rectangle.on.rectangle")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if c.cachedUnits > 0 {
                     Label("\(c.cachedUnits) פרקים כבר סוכמו בעבר — יילקחו מהמטמון בחינם", systemImage: "bolt.fill")
                         .font(.caption).foregroundStyle(.green)
                 }
             } else {
-                Label("לא נמצאו קבצי PDF. צריך תת-תיקייה בשם הרצאות / Lectures או תרגולים / Exercises.", systemImage: "exclamationmark.triangle.fill")
+                Label("לא נמצאו הרצאות. צריך תת-תיקייה בשם הרצאות / Lectures (קבצי PDF או PowerPoint), תרגולים, או תמלולים.", systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -254,13 +259,25 @@ struct OptionsView: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle("לכלול גם תרגולים", isOn: $model.withExercises).disabled(c.exercises.isEmpty)
             Toggle("להוסיף שאלה ממבחנים קודמים אחרי כל פרק", isOn: $model.withTests).disabled(c.exams == 0)
+            HStack {
+                Text("הרצאות:")
+                TextField("כולן", text: $model.lectureRange)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 90)
+                    .environment(\.layoutDirection, .leftToRight)
+                Text("למשל 1-4, 5-, 3").font(.caption).foregroundStyle(.secondary)
+            }
+            .help("לסכם רק חלק מהקורס. אחר כך אפשר לאחד הכל ל-PDF אחד.")
             Picker("מודל", selection: $model.model) {
                 ForEach(ClaudeModel.all) { m in Text("\(m.label) — \(m.note)").tag(m.id) }
             }
             DisclosureGroup("מתקדם", isExpanded: $advanced) {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("להתעלם מהמטמון ולסכם הכל מחדש", isOn: $model.noCache)
-                    Toggle("לבנות מחדש את תקציר הקורס", isOn: $model.refreshContext)
+                    Text("הנחיות נוספות ל-Claude").font(.caption).foregroundStyle(.secondary)
+                    TextField("למשל: הסבר מילים לא מוכרות בהערת שוליים", text: $model.instructions, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(1...3)
                 }
                 .padding(.top, 4)
             }
@@ -277,6 +294,14 @@ struct OptionsView: View {
             .controlSize(.large)
             .keyboardShortcut(.return)
             .disabled(model.unitsToRun == 0)
+
+            if c.cachedUnits > 0 {
+                Button { model.combine() } label: {
+                    Label("אחד את כל מה שסוכם ל-PDF אחד (חינם)", systemImage: "square.stack.3d.down.right")
+                        .frame(maxWidth: .infinity)
+                }
+                .help("בונה PDF של כל הקורס מהפרקים שכבר סוכמו, בלי לקרוא ל-Claude. הדגשות שסימנת נשמרות.")
+            }
 
             if model.unitsToRun > 6 && !model.noCache {
                 Text("טיפ: כל פרק לוקח כמה דקות. אפשר לסגור את החלון — תקבל התראה כשזה מוכן.")
@@ -305,17 +330,26 @@ struct RunningView: View {
             }
             ProgressView(value: model.progress).tint(.orange)
             HStack {
-                Text(model.totalUnits > 0 ? "פרק \(max(model.unitsStarted, 1)) מתוך \(model.totalUnits)" : "מתכונן...")
+                Text(model.totalUnits > 0 ? "\(model.runKind) • \(model.doneCount) מתוך \(model.totalUnits) פרקים הושלמו" : model.runKind)
                     .font(.caption.bold())
                 Spacer()
                 Text("\(Int(model.progress * 100))%").font(.caption.monospacedDigit())
             }
-            if !model.currentUnit.isEmpty {
-                Text(model.currentUnit).font(.callout).lineLimit(2)
-            }
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text(model.currentStep).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if let ch = model.activeChapter, !model.buildingPDF {
+                Text(ch.name).font(.callout).lineLimit(2)
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(ch.step).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                let others = model.chapters.values.filter { !$0.done }.count - 1
+                if others > 0 {
+                    Text("ועוד \(others) פרקים במקביל").font(.caption2).foregroundStyle(.secondary)
+                }
+            } else {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(model.globalStep).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Label("עלות עד כה: \(AppModel.money(model.runCost))", systemImage: "dollarsign.circle")
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)

@@ -11,6 +11,8 @@ an estimate: check the Anthropic Console for the authoritative bill.
 from __future__ import annotations
 
 import json
+import sys
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -50,12 +52,14 @@ class Usage:
 
 
 TOTAL = Usage()
-_current_unit: Optional[str] = None
+# Chapters run in parallel threads: each thread names its own chapter, and
+# the shared total is only touched under the lock.
+_lock = threading.Lock()
+_local = threading.local()
 
 
 def set_unit(name: Optional[str]) -> None:
-    global _current_unit
-    _current_unit = name
+    _local.unit = name
 
 
 def record(model: str, usage) -> None:
@@ -67,20 +71,29 @@ def record(model: str, usage) -> None:
     cw = getattr(usage, "cache_creation_input_tokens", 0) or 0
     cr = getattr(usage, "cache_read_input_tokens", 0) or 0
     cost = call_cost(model, inp, out, cw, cr)
+    unit = getattr(_local, "unit", None)
 
+    with _lock:
+        _add(inp, out, cw, cr, cost, unit)
+
+
+def _add(inp: int, out: int, cw: int, cr: int, cost: float, unit: Optional[str]) -> None:
     TOTAL.calls += 1
     TOTAL.input_tokens += inp
     TOTAL.output_tokens += out
     TOTAL.cache_write_tokens += cw
     TOTAL.cache_read_tokens += cr
     TOTAL.cost_usd += cost
-    if _current_unit:
-        TOTAL.units[_current_unit] = TOTAL.units.get(_current_unit, 0.0) + cost
+    if unit:
+        TOTAL.units[unit] = TOTAL.units.get(unit, 0.0) + cost
 
-    print("@@USAGE@@ " + json.dumps({"cost_usd": round(TOTAL.cost_usd, 6), "calls": TOTAL.calls,
-                                      "input": TOTAL.input_tokens, "output": TOTAL.output_tokens,
-                                      "cache_write": TOTAL.cache_write_tokens,
-                                      "cache_read": TOTAL.cache_read_tokens}), flush=True)
+    # One write per line, untagged (not src/log.py's "[n] " prefix), so the
+    # app can spot it at the start of a line even while chapters run in parallel.
+    sys.stdout.write("@@USAGE@@ " + json.dumps({"cost_usd": round(TOTAL.cost_usd, 6), "calls": TOTAL.calls,
+                                                "input": TOTAL.input_tokens, "output": TOTAL.output_tokens,
+                                                "cache_write": TOTAL.cache_write_tokens,
+                                                "cache_read": TOTAL.cache_read_tokens}) + "\n")
+    sys.stdout.flush()
 
 
 def write_log(log_path: Path, *, course: str, course_dir: str, model: str, status: str,

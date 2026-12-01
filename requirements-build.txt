@@ -1,0 +1,4 @@
+# What packaging/build.ps1 needs on top of requirements.txt
+-r requirements.txt
+pyinstaller>=6.10
+pyinstaller-hooks-contrib

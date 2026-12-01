@@ -7,7 +7,8 @@ mkdir -p "$SUPPORT"
 if command -v uv >/dev/null 2>&1; then
   echo "Using uv: $(command -v uv)"
   uv venv --allow-existing --python 3.12 "$VENV" || uv venv --allow-existing "$VENV"
-  VIRTUAL_ENV="$VENV" uv pip install -r "$REQ"
+  grep -v -i "^pyside6" "$REQ" > "$SUPPORT/requirements-mac.txt"
+  VIRTUAL_ENV="$VENV" uv pip install -r "$SUPPORT/requirements-mac.txt"
 else
   PY=""
   for c in python3.13 python3.12 python3.11 python3; do
@@ -17,6 +18,7 @@ else
   echo "Using $PY"
   "$PY" -m venv "$VENV"
   "$VENV/bin/python" -m pip install --upgrade pip
-  "$VENV/bin/python" -m pip install -r "$REQ"
+  grep -v -i "^pyside6" "$REQ" > "$SUPPORT/requirements-mac.txt"
+  "$VENV/bin/python" -m pip install -r "$SUPPORT/requirements-mac.txt"
 fi
 echo "Environment ready."
