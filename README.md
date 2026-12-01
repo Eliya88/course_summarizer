@@ -104,6 +104,23 @@ taken from the directory name. To exclude a PDF (e.g. a duplicate/merged
 file you don't want double-processed), rename it with a leading underscore,
 e.g. `_exrecises.pdf` - the scanner skips those.
 
+PowerPoint lectures (`.pptx`, `.ppt`) work too: each is turned into a PDF once,
+with PowerPoint if it's installed, else LibreOffice, and reused until the deck
+changes. A PDF with the same name wins over the deck.
+
+A long course can be summarized in parts, then put together:
+
+```
+python main.py --course-dir "../NLP" --lectures 1-4   # -> NLP_summary_L1-4.pdf
+python main.py --course-dir "../NLP" --lectures 5-    # lecture 5 to the end -> NLP_summary_L5-12.pdf
+python main.py --course-dir "../NLP" --combine        # -> NLP_summary.pdf, from what's summarized
+```
+
+`--combine` makes no Claude calls: it builds the whole course from the saved
+results, brings along the highlights made in the part PDFs, and leaves out
+(and names) lectures not summarized yet. In the app, these are the Lectures
+box and the Combine into one PDF button.
+
 ### Option B: hand-written YAML config
 
 Use this if you want multiple lectures grouped into one unit, custom unit

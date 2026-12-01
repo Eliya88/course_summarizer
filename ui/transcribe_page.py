@@ -45,8 +45,9 @@ class TranscribePage(QWidget):
         self.course.currentTextChanged.connect(lambda _: self._scan())
         state.base_changed.connect(lambda _: (self.course.set_course(""), self._scan()))
         source.body.addLayout(field("Course", row(self.course, button("Scan", icon="", on_click=self._scan)),
-                                    "Every recording in the course with no .srt beside it is listed below. Its .srt "
-                                    "lands next to it, and the transcript in Recordings/Transcripts."))
+                                    "The course whose lecture recordings to transcribe. Every recording in it with "
+                                    "no .srt beside it is listed below. Its .srt lands next to it, and the "
+                                    "transcript in Recordings/Transcripts, where Summarize picks it up."))
         source.body.addLayout(row(button("Cluster settings", "link", lambda: state.navigate.emit("settings"),
                                          icon=""), None))
         lay.addWidget(source)

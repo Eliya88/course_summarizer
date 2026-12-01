@@ -147,8 +147,16 @@ def _shift(obj, dy: float) -> None:
         obj[NameObject("/InkList")] = ArrayObject(moved(stroke) for stroke in obj["/InkList"])
 
 
+def _signature(note) -> tuple:
+    """What makes two notes the same one: kind, place (to the point) and text."""
+    rect = tuple(round(float(v)) for v in note.get("/Rect", ()))
+    return str(note.get("/Subtype")), rect, str(note.get("/Contents", ""))
+
+
 def carry_notes(old_pdf: Path, new_pdf: Path) -> Result:
-    """Copies old_pdf's highlights and notes into new_pdf, in place."""
+    """Copies old_pdf's highlights and notes into new_pdf, in place. A note that's already
+    there (same kind, place and text) isn't added again, so notes from several old PDFs can
+    be carried into one."""
     reader = PdfReader(old_pdf)
     notes = [(p, a) for p, page in enumerate(reader.pages) for a in page.get("/Annots") or []
              if a.get_object().get("/Subtype") not in _NOT_NOTES]
@@ -163,6 +171,7 @@ def carry_notes(old_pdf: Path, new_pdf: Path) -> Result:
 
     writer = PdfWriter(clone_from=new_pdf)
     page_offset, kept, lost, copies = 0, 0, [], {}
+    present: Dict[int, set] = {}  # new page -> the notes on it, so carrying twice adds nothing twice
     for p, ref in notes:
         note = ref.get_object()
         anchor = _anchor(old_pages[p], [float(v) for v in note["/Rect"]])
@@ -176,9 +185,14 @@ def carry_notes(old_pdf: Path, new_pdf: Path) -> Result:
         if "/Annots" not in page:
             page[NameObject("/Annots")] = ArrayObject()
         annots = page["/Annots"].get_object()
+        there = present.setdefault(new_page, {_signature(a.get_object()) for a in annots})
 
         copy = note.clone(writer, force_duplicate=True, ignore_fields=("/P", "/Popup", "/Parent", "/IRT"))
         _shift(copy, dy)
+        if _signature(copy) in there:  # carried in already, from this PDF or another one
+            kept += 1
+            continue
+        there.add(_signature(copy))
         copy[NameObject("/P")] = page.indirect_reference
         copy_ref = writer._add_object(copy)
         annots.append(copy_ref)

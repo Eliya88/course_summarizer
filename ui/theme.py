@@ -55,6 +55,9 @@ QLabel[role="section"] { font-size: 11pt; font-weight: 600; }
 QLabel[role="field"] { color: $muted; font-size: 8.5pt; font-weight: 600; letter-spacing: 0.4px; }
 QLabel[role="hint"] { color: $muted; font-size: 9pt; }
 QLabel[role="big"] { font-size: 13pt; font-weight: 600; }
+QLabel[role="info"] { color: $accent; border: 1.5px solid $accent; border-radius: 8px; font-size: 7.5pt;
+                      font-weight: 700; padding: 0; background: transparent; }
+QLabel[role="info"]:hover { color: $on_accent; background: $accent; }
 QLabel[tone="success"] { color: $success; }
 QLabel[tone="danger"] { color: $danger; }
 QLabel[tone="warning"] { color: $warning; }

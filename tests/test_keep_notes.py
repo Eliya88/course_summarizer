@@ -63,3 +63,15 @@ def test_a_highlight_on_reworded_text_is_reported_not_misplaced(tmp_path):
 
     assert (result.kept, result.lost_pages) == (0, [3])
     assert keep_notes.count_notes(new) == 0
+
+
+def test_carrying_the_same_note_twice_adds_it_once(tmp_path):
+    """Combine carries from the full PDF and the part PDFs; a note in both lands once."""
+    old = _build(tmp_path / "old.pdf", ["Alpha", "Beta"])
+    _highlight(old, 2, "Line 3 of Beta")
+    part = tmp_path / "part.pdf"
+    part.write_bytes(old.read_bytes())
+    new = _build(tmp_path / "new.pdf", ["Alpha", "Beta"])
+    keep_notes.carry_notes(old, new)
+    assert keep_notes.carry_notes(part, new).kept == 1
+    assert keep_notes.count_notes(new) == 1

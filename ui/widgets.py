@@ -54,31 +54,49 @@ def row(*widgets, spacing: int = 8, stretch_at: int | None = None) -> QHBoxLayou
     return lay
 
 
-class Card(QFrame):
-    """A white rounded panel with an optional title and hint; add content to .body."""
+def info_badge(text: str) -> QLabel:
+    """A small circled "!" that explains, on hover, what a row is and what to put there."""
+    b = QLabel("!")
+    b.setProperty("role", "info")
+    b.setAlignment(Qt.AlignCenter)
+    b.setFixedSize(16, 16)
+    # Rich text, so Qt wraps it instead of drawing one very long line.
+    b.setToolTip(f"<p style='white-space:pre-wrap; max-width:320px'>{text}</p>")
+    b.setCursor(Qt.WhatsThisCursor)
+    return b
 
-    def __init__(self, title: str | None = None, hint: str | None = None) -> None:
+
+def titled(title: QLabel, info: str | None) -> QHBoxLayout | QLabel:
+    """The title, with its (!) after it when there's help text."""
+    return row(title, info_badge(info), None, spacing=6) if info else title
+
+
+class Card(QFrame):
+    """A white rounded panel with an optional title, (!) help and hint; add content to .body.
+    The hint stays visible under the title (it may hold links, which a tooltip can't)."""
+
+    def __init__(self, title: str | None = None, hint: str | None = None, info: str | None = None) -> None:
         super().__init__()
         self.setProperty("card", True)
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(20, 16, 20, 18)
         self.body.setSpacing(10)
         if title:
-            self.body.addWidget(label(title, "section"))
+            t = titled(label(title, "section"), info)
+            self.body.addLayout(t) if isinstance(t, QHBoxLayout) else self.body.addWidget(t)
         if hint:
-            h = label(hint, "hint", wrap=True)
-            self.body.addWidget(h)
+            self.hint = label(hint, "hint", wrap=True)
+            self.body.addWidget(self.hint)
             self.body.addSpacing(2)
 
 
-def field(title: str, widget: QWidget | QHBoxLayout, hint: str | None = None) -> QVBoxLayout:
-    """A small caps label over an input, with an optional hint under it."""
+def field(title: str, widget: QWidget | QHBoxLayout, info: str | None = None) -> QVBoxLayout:
+    """A small caps label, with its (!) help, over an input."""
     lay = QVBoxLayout()
     lay.setSpacing(4)
-    lay.addWidget(label(title.upper(), "field"))
+    t = titled(label(title.upper(), "field"), info)
+    lay.addLayout(t) if isinstance(t, QHBoxLayout) else lay.addWidget(t)
     lay.addLayout(widget) if isinstance(widget, QHBoxLayout) else lay.addWidget(widget)
-    if hint:
-        lay.addWidget(label(hint, "hint", wrap=True))
     return lay
 
 
@@ -139,21 +157,17 @@ class Toggle(QAbstractButton):
 
 
 class ToggleRow(QWidget):
-    """A setting: title and hint on the left, a switch on the right; clicking the text flips it too."""
+    """A setting: title and its (!) help on the left, a switch on the right; clicking the text flips it too."""
 
-    def __init__(self, title: str, hint: str = "", checked: bool = False) -> None:
+    def __init__(self, title: str, info: str = "", checked: bool = False) -> None:
         super().__init__()
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 4, 0, 4)
         lay.setSpacing(16)
-        text = QVBoxLayout()
-        text.setSpacing(1)
         self.title = label(title)
         self.title.setStyleSheet("font-weight: 600;")
-        text.addWidget(self.title)
-        if hint:
-            text.addWidget(label(hint, "hint", wrap=True))
-        lay.addLayout(text, 1)
+        t = titled(self.title, info)
+        lay.addLayout(t, 1) if isinstance(t, QHBoxLayout) else lay.addWidget(t, 1)
         self.toggle = Toggle(checked)
         lay.addWidget(self.toggle, 0, Qt.AlignVCenter)
         self.setCursor(Qt.PointingHandCursor)
