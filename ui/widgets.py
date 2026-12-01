@@ -6,10 +6,10 @@ import os
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import Property, QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+                               QLineEdit, QProgressBar, QPushButton, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from . import theme
 
@@ -54,16 +54,41 @@ def row(*widgets, spacing: int = 8, stretch_at: int | None = None) -> QHBoxLayou
     return lay
 
 
-def info_badge(text: str) -> QLabel:
-    """A small circled "!" that explains, on hover, what a row is and what to put there."""
-    b = QLabel("!")
-    b.setProperty("role", "info")
-    b.setAlignment(Qt.AlignCenter)
-    b.setFixedSize(16, 16)
-    # Rich text, so Qt wraps it instead of drawing one very long line.
-    b.setToolTip(f"<p style='white-space:pre-wrap; max-width:320px'>{text}</p>")
-    b.setCursor(Qt.WhatsThisCursor)
-    return b
+class InfoBadge(QLabel):
+    """A small circled "!" that explains what a row is and what to put there. The help opens as
+    soon as the mouse is on it, and on a click, rather than waiting for Qt's tooltip delay."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__("!")
+        self.setProperty("role", "info")
+        self.setAlignment(Qt.AlignCenter)
+        self.setFixedSize(16, 16)
+        self.setCursor(Qt.WhatsThisCursor)
+        # Rich text, so Qt wraps it instead of drawing one very long line.
+        self.help = f"<p style='white-space:pre-wrap'>{text}</p>"
+        self.setToolTip(self.help)
+
+    def show_help(self) -> None:
+        QToolTip.showText(self.mapToGlobal(QPoint(self.width(), self.height())), self.help, self, QRect(), 30000)
+
+    def enterEvent(self, e) -> None:
+        super().enterEvent(e)
+        self.show_help()
+
+    def leaveEvent(self, e) -> None:
+        super().leaveEvent(e)
+        QToolTip.hideText()
+
+    def mousePressEvent(self, e) -> None:
+        e.accept()  # a click is for the help, not for the row it's in (a ToggleRow flips on click)
+        self.show_help()
+
+    def mouseReleaseEvent(self, e) -> None:
+        e.accept()
+
+
+def info_badge(text: str) -> InfoBadge:
+    return InfoBadge(text)
 
 
 def titled(title: QLabel, info: str | None) -> QHBoxLayout | QLabel:
