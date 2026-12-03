@@ -20,6 +20,9 @@ from typing import List, Optional, Tuple
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.font_manager import FontProperties
+from matplotlib.mathtext import MathTextParser
 from fpdf import FPDF
 from fpdf.enums import MethodReturnValue
 from PIL import Image
@@ -175,10 +178,16 @@ def _tokenize_words(text: str, prefix: str = "", numbered: bool = False):
     return tokens
 
 
-# The prompt asks for plain text inside sentences, but the model still writes
-# inline "$1/T$" at times; only "@@F@@" lines are typeset, so the rest is
-# turned into plain characters. Quotes and backticks rule out "$1 billion".
+# The model writes inline LaTeX in sentences ("$1/T$", or a bare
+# "\log \sigma(f(n_i) \cdot f(u))" naming a formula's term). The "$"s are
+# dropped here; a math-looking run is then typeset inline (_inline_math), and
+# any other LaTeX is turned into plain characters (_plain_math). Quotes and
+# backticks rule out "$1 billion".
 _INLINE_MATH_RE = re.compile(r"\${1,2}(?!\s)([^$\n'\"`]+?)(?<!\s)\${1,2}")
+# A LaTeX command, a braced sub/superscript, or a one-letter "n_i" / "e^x".
+_MATH_MARK_RE = re.compile(r"\\[A-Za-z]|[_^]\{|(?<![A-Za-z0-9])[A-Za-z][_^][A-Za-z0-9]")
+_TEX_TEXT_ARG_RE = re.compile(r"\\(?:text|mathrm|mathbf|mathit|mathcal|operatorname)\{[^{}]*\}")
+_INLINE_MATH_SIZE = 1.0  # mathtext size relative to the body text's point size
 _TEX_WORDS = {
     **dict(zip("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau "
                "phi chi psi omega Gamma Delta Theta Lambda Pi Sigma Phi Omega".split(), "αβγδεζηθικλμνξπρστφχψωΓΔΘΛΠΣΦΩ")),
@@ -193,10 +202,55 @@ def _plain_math(body: str) -> str:
     """Inline LaTeX as plain text: "\\frac{a}{b}" -> "a/b", "x_{t-1}" -> "x_(t-1)", "\\lambda" -> "λ"."""
     body = re.sub(r"\\frac\{([^{}]*)\}\{([^{}]*)\}",
                   lambda m: "/".join(p if len(p) == 1 else f"({p})" for p in m.groups()), body)
-    body = re.sub(r"\\(?:mathrm|text|mathbf|mathit|operatorname)\{([^{}]*)\}", r"\1", body)
+    body = re.sub(r"\\(?:mathrm|text|mathbf|mathit|mathcal|operatorname)\{([^{}]*)\}", r"\1", body)
     body = re.sub(r"\\([A-Za-z]+|[,;!])", lambda m: _TEX_WORDS.get(m[1], m[1]), body)
     body = re.sub(r"([_^])\{([^{}]*)\}", lambda m: m[1] + (m[2] if len(m[2]) == 1 else f"({m[2]})"), body)
     return re.sub(r"\s+", " ", body.replace("{", "").replace("}", "")).strip()
+
+
+def _split_inline_math(token: str, bold: bool = False) -> Optional[Tuple[str, str, str]]:
+    """(leading punctuation, LaTeX body, trailing punctuation) if a non-Hebrew
+    token is a math expression to typeset, else None. A token with English
+    words in it ("the loss \\mathcal{L}") stays text: mathtext would set the
+    words in italic math letters. A bold symbol with no LaTeX in it ("**f(u)**:",
+    "**k**:", the term a formula's explanation bullet opens with) is
+    typeset too, so it matches the terms that are written in LaTeX."""
+    m = re.fullmatch(r"([:;,]*)(.*?)([.,:;!?]*)", token, re.S)
+    lead, body, trail = m.groups()
+    bare_symbol = (bold and re.fullmatch(r"[A-Za-z0-9()\[\]+\-*/=<>|,' ]+", body)
+                   and re.search(r"[A-Za-z]", body) and not re.search(r"[A-Za-z]{2,}", body))
+    if not (bare_symbol or _MATH_MARK_RE.search(body)) or "://" in body:
+        return None
+    letters = re.sub(r"\\[A-Za-z]+", "", _TEX_TEXT_ARG_RE.sub("", body))
+    if re.search(r"[A-Za-z]{3,}", letters):
+        return None
+    return lead, body, trail
+
+
+_inline_math_cache: dict = {}
+
+
+def _render_inline_math(body: str, size: float, color: Tuple[int, int, int] = INK_COLOR
+                        ) -> Optional[Tuple[bytes, float, float, float]]:
+    """A short LaTeX expression typeset at the body text's size, as
+    (png, width mm, height mm, depth mm below the baseline), or None if
+    mathtext can't parse it."""
+    key = (body, size, color)
+    if key not in _inline_math_cache:
+        try:
+            parsed = MathTextParser("agg").parse(
+                f"${_to_mathtext(body)}$", dpi=_MATH_DPI, prop=FontProperties(size=size * _INLINE_MATH_SIZE))
+            alpha = np.asarray(parsed.image, dtype=np.uint8)
+            rgba = np.zeros((*alpha.shape, 4), dtype=np.uint8)
+            rgba[..., :3] = color
+            rgba[..., 3] = alpha
+            buf = io.BytesIO()
+            Image.fromarray(rgba, "RGBA").save(buf, format="PNG")
+            mm = 25.4 / _MATH_DPI
+            _inline_math_cache[key] = (buf.getvalue(), alpha.shape[1] * mm, alpha.shape[0] * mm, parsed.depth * mm)
+        except Exception:
+            _inline_math_cache[key] = None
+    return _inline_math_cache[key]
 
 
 # Drawn in an RTL paragraph, the symbols in a Latin/math run attach to the
@@ -244,7 +298,7 @@ def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
     gets a clickable rectangle covering exactly the text it drew.
     """
     h = size * 0.6
-    text = _INLINE_MATH_RE.sub(lambda m: _plain_math(m[1]), text)
+    text = _INLINE_MATH_RE.sub(lambda m: m[1], text)
 
     def word_width(word: str, bold: bool) -> float:
         pdf.set_font(FONT_FAMILY, style="B" if bold else "", size=size)
@@ -267,39 +321,78 @@ def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
                 cur = cand
         return pieces + [cur]
 
-    # ponytail: a single space-less word wider than the line (a long URL) still overflows.
-    words = [(piece, b) for w, b in _tokenize_words(text, prefix=prefix, numbered=numbered)
-             for piece in (fit_pieces(w, b) if word_width(w, b) > max_w else [w])]
+    # A math token is (word, bold, (lead, png, img_w, img_h, depth, trail)):
+    # the expression typeset as an image, with any sentence punctuation
+    # around it drawn as text on either side.
+    words = []
+    for w, b in _tokenize_words(text, prefix=prefix, numbered=numbered):
+        split = None if _HEBREW_RE.search(w) else _split_inline_math(w, b)
+        img = split and _render_inline_math(split[1], size, tuple(int(c) for c in pdf.text_color.colors255))
+        if img:
+            words.append((w, b, (split[0], *img, split[2])))
+            continue
+        if "\\" in w or re.search(r"[_^]\{", w):
+            w = _plain_math(w)
+        # ponytail: a single space-less word wider than the line (a long URL) still overflows.
+        words += [(piece, b, None) for piece in (fit_pieces(w, b) if word_width(w, b) > max_w else [w])]
     space_w = word_width(" ", False)
 
+    def token_width(word: str, bold: bool, math) -> float:
+        if math is None:
+            return word_width(word, bold)
+        lead, _, img_w, _, _, trail = math
+        return word_width(lead, bold) + img_w + word_width(trail, bold)
+
     lines, cur_line, cur_w = [], [], 0.0
-    for word, is_bold in words:
-        ww = word_width(word, is_bold)
+    for word, is_bold, math in words:
+        ww = token_width(word, is_bold, math)
         extra = ww if not cur_line else space_w + ww
         if cur_line and cur_w + extra > max_w:
             lines.append(cur_line)
             cur_line, cur_w = [], 0.0
             extra = ww
-        cur_line.append((word, is_bold, ww))
+        cur_line.append((word, is_bold, ww, math))
         cur_w += extra
     if cur_line:
         lines.append(cur_line)
 
+    # fpdf2 sets a cell's baseline 0.3 em below its vertical middle. A math
+    # image sits on that baseline, and a tall one (a fraction, a sum with
+    # limits) grows its line so it doesn't run into the lines around it.
+    baseline = h / 2 + 0.3 * size * 25.4 / 72
+
     for line in lines:
+        above = max([m[3] - m[4] - baseline for *_, m in line if m] + [0.0])
+        below = max([m[4] - (h - baseline) for *_, m in line if m] + [0.0])
         y = pdf.get_y()
-        if y + h > pdf.page_break_trigger:
+        if y + above + h + below > pdf.page_break_trigger:
             pdf.add_page()
             y = pdf.get_y()
+        y += above
         x = right_edge
-        for word, is_bold, ww in line:
+        for word, is_bold, ww, math in line:
             x -= ww
-            px = x + ww
-            for piece, ltr in _bidi_pieces(word):
-                pw = word_width(piece, is_bold)
-                px -= pw
-                pdf.set_xy(px, y)
-                _shaping(pdf, ltr)
-                pdf.cell(w=pw, h=h, text=piece)
+            if math is not None:
+                lead, png, img_w, img_h, depth, trail = math
+                pdf.set_font(FONT_FAMILY, style="B" if is_bold else "", size=size)
+                _shaping(pdf, True)
+                trail_w = word_width(trail, is_bold)
+                if trail:
+                    pdf.set_xy(x, y)
+                    pdf.cell(w=trail_w, h=h, text=trail)
+                # Text is drawn c_margin into its cell; the image is moved the same way.
+                pdf.image(io.BytesIO(png), x=x + trail_w + pdf.c_margin, y=y + baseline - (img_h - depth), w=img_w, h=img_h)
+                if lead:
+                    pdf.set_xy(x + trail_w + img_w, y)
+                    pdf.cell(w=word_width(lead, is_bold), h=h, text=lead)
+            else:
+                px = x + ww
+                for piece, ltr in _bidi_pieces(word):
+                    pw = word_width(piece, is_bold)
+                    px -= pw
+                    pdf.set_xy(px, y)
+                    _shaping(pdf, ltr)
+                    pdf.cell(w=pw, h=h, text=piece)
             _shaping(pdf, False)
             x -= space_w
         if link is not None:
@@ -307,7 +400,7 @@ def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
             # text actually spans [x + space_w, right_edge].
             line_left = x + space_w
             pdf.link(line_left, y, right_edge - line_left, h, link)
-        pdf.set_xy(pdf.l_margin, y + h)
+        pdf.set_xy(pdf.l_margin, y + h + below)
 
 
 _MATH_FONT_SIZE = 15  # pt - the visual scale rendered formulas come out at
