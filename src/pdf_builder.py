@@ -36,6 +36,7 @@ INK_COLOR = (43, 38, 38)          # body text - warm near-black
 HEADING_COLOR = (172, 74, 39)     # burnt-orange marker color for headings
 RULE_COLOR = (222, 210, 195)      # faint notebook rule lines
 CHAPTER_LABEL_COLOR = (166, 146, 132)  # muted warm gray for the running chapter header
+PAGE_MARGIN = 20                  # left/right page margin, mm
 PAGE_BG = (255, 253, 247)         # warm off-white "paper"
 BACK_COVER_BG = (249, 238, 187)   # slightly yellow notebook-cover tone
 BACK_COVER_RULE_COLOR = (214, 195, 140)  # rule lines a touch darker, to show against the yellow
@@ -50,6 +51,7 @@ class NotebookPDF(FPDF):
         # Name of the chapter (unit) the current page belongs to, drawn small
         # at the top of every page. None on the covers, which have no chapter.
         self.chapter_label = None
+        self.chapter_link = None  # link id of that chapter's first page
 
     def add_page(self, *args, **kwargs) -> None:
         super().add_page(*args, **kwargs)
@@ -72,11 +74,17 @@ class NotebookPDF(FPDF):
         if self.chapter_label:
             self.set_font(FONT_FAMILY, size=8)
             self.set_text_color(*CHAPTER_LABEL_COLOR)
-            self.set_xy(self.l_margin, 13)
-            self.cell(w=self.epw, h=5, text=self.chapter_label, align="R")
+            # Only the label itself is clickable (back to the chapter's first
+            # page), not the empty width to its left.
+            # The page margin, not r_margin: a page that breaks inside an indented
+            # bullet has a wider r_margin at this point.
+            width = min(self.get_string_width(self.chapter_label) + 2, self.w - 2 * PAGE_MARGIN)
+            self.set_xy(self.w - PAGE_MARGIN - width, 13)
+            self.cell(w=width, h=5, text=self.chapter_label, align="R",
+                      link=self.chapter_link if self.chapter_link is not None else "")
             self.set_draw_color(*self.rule_color)
             self.set_line_width(0.2)
-            self.line(self.l_margin, 19.5, self.w - self.r_margin, 19.5)
+            self.line(PAGE_MARGIN, 19.5, self.w - PAGE_MARGIN, 19.5)
 
         # Writing the label above moved the cursor; put it back where the
         # page's body content is expected to start. Without this, anything
@@ -631,6 +639,7 @@ def _add_back_cover(pdf: FPDF, course_name: str = None) -> None:
     pdf.page_bg = BACK_COVER_BG
     pdf.rule_color = BACK_COVER_RULE_COLOR
     pdf.chapter_label = None  # the back cover belongs to no chapter
+    pdf.chapter_link = None
     pdf.add_page()
 
     pdf.set_y(pdf.h / 2 - 20)
@@ -656,7 +665,7 @@ def build_pdf(sections: List[str], output_path: Path, course_name: str = None,
     chapter header on every page and the cover's clickable contents list.
     """
     pdf = NotebookPDF(orientation="P", format="A4")
-    pdf.set_margins(left=20, top=25, right=20)
+    pdf.set_margins(left=PAGE_MARGIN, top=25, right=PAGE_MARGIN)
     pdf.set_auto_page_break(auto=True, margin=18)
     _register_font(pdf)
     _shaping(pdf, False)
@@ -672,9 +681,11 @@ def build_pdf(sections: List[str], output_path: Path, course_name: str = None,
     for idx, section_md in enumerate(sections):
         chapter_idx = idx - 1  # sections[0] is the cover, which has no chapter
         pdf.chapter_label = titles[chapter_idx] if 0 <= chapter_idx < len(titles) else None
+        pdf.chapter_link = chapter_links[chapter_idx] if 0 <= chapter_idx < len(chapter_links) else None
+        if pdf.chapter_link is not None:
+            # Retarget before add_page: its header already attaches this link.
+            pdf.set_link(pdf.chapter_link, page=pdf.page_no() + 1, y=0)
         pdf.add_page()
-        if 0 <= chapter_idx < len(chapter_links):
-            pdf.set_link(chapter_links[chapter_idx], page=pdf.page_no(), y=0)
         _render_section(pdf, section_md, chapter_links=chapter_links if idx == 0 else None)
 
     _add_back_cover(pdf, course_name=course_name)
