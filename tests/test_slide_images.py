@@ -113,8 +113,30 @@ def test_chapter_topic_list_links_to_each_topic(tmp_path):
     reader = pypdf.PdfReader(out)
     page_of = {p.indirect_reference.idnum: i for i, p in enumerate(reader.pages)}
     # Page 2 is the chapter page with the topic list; topics start pages 3 and 4.
-    targets = [page_of[a.get_object()["/Dest"][0].idnum] for a in reader.pages[1]["/Annots"]]
-    assert targets == [2, 3]
+    links = [(float(a.get_object()["/Rect"][1]), page_of[a.get_object()["/Dest"][0].idnum])
+             for a in reader.pages[1]["/Annots"]]
+    header = [t for y, t in links if y > 780]
+    assert header == [1]  # the running lecture name points at the lecture's first page
+    assert [t for y, t in links if y <= 780] == [2, 3]
+
+
+def test_running_lecture_name_links_to_lecture_first_page(tmp_path):
+    pypdf = __import__("pypdf")
+    long = "\n\n".join(f"- נקודה {i} עם טקסט שממלא את העמוד" for i in range(60))
+    sections = ["# Cover", "## A\n\n" + long, "## B\n\n" + long]
+    out = pdf_builder.build_pdf(sections, tmp_path / "out.pdf", chapter_titles=["L1", "L2"])
+    reader = pypdf.PdfReader(out)
+    page_of = {p.indirect_reference.idnum: i for i, p in enumerate(reader.pages)}
+    heads = {}
+    for i, page in enumerate(reader.pages):
+        for a in page.get("/Annots") or []:
+            a = a.get_object()
+            if float(a["/Rect"][1]) > 780:
+                heads[i] = (page_of[a["/Dest"][0].idnum], round(float(a["/Rect"][2])))
+    firsts = sorted({t for t, _ in heads.values()})
+    assert len(firsts) == 2 and len(heads) > 2  # each lecture spans pages, every page links to its start
+    assert all(t == max(f for f in firsts if f <= i) for i, (t, _) in heads.items())
+    assert len({right for _, right in heads.values()}) == 1  # same spot on every page, even mid-bullet
 
 
 def test_inline_latex_becomes_plain_text():
