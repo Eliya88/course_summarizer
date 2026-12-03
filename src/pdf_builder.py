@@ -135,7 +135,7 @@ _HEBREW_RE = re.compile(r"[֐-׿]")
 _LATIN_TAIL_RE = re.compile(r"[A-Za-z][^֐-׿]*$")
 
 
-def _tokenize_words(text: str, prefix: str = ""):
+def _tokenize_words(text: str, prefix: str = "", numbered: bool = False):
     """Splits into a flat list of (word, is_bold) tokens in logical
     (reading) order, from **bold**-marked runs.
 
@@ -147,7 +147,11 @@ def _tokenize_words(text: str, prefix: str = ""):
     into one atomic chunk instead of being split individually - a single
     call/unit lets the shaping engine keep its internal left-to-right
     order intact. Hebrew words are still split individually, since that's
-    what allows the line to wrap at the right spots."""
+    what allows the line to wrap at the right spots.
+
+    `numbered` says the text starts with a topic number, which may be a
+    sub-topic's "3.2" ("1.5 GPUs" in a sentence is not one)."""
+    number_re = r"\d+(?:\.\d+)*[.)]?" if numbered else r"\d+[.)]"
     # The bullet is its own token, so it stays at the right edge even when
     # the line starts with an English or math run.
     tokens = [(prefix.strip(), False)] if prefix.strip() else []
@@ -159,10 +163,11 @@ def _tokenize_words(text: str, prefix: str = ""):
             # A non-Hebrew word starts a run of the non-Hebrew words after it.
             # So does a Hebrew prefix glued to English ("ו-Language Models");
             # split apart, they would be placed right-to-left and swap places.
-            # A leading "3." is its own token too, so it stays at the right edge.
+            # A leading "3." (or a topic's "3.2") is its own token too, so it stays
+            # at the right edge even when the title goes on in English.
             j = i + 1
-            numbered = not tokens and re.fullmatch(r"\d+[.)]", words[i])
-            if not numbered and (not _HEBREW_RE.search(words[i]) or _LATIN_TAIL_RE.search(words[i])):
+            is_number = not tokens and re.fullmatch(number_re, words[i])
+            if not is_number and (not _HEBREW_RE.search(words[i]) or _LATIN_TAIL_RE.search(words[i])):
                 while j < len(words) and not _HEBREW_RE.search(words[j]):
                     j += 1
             tokens.append((" ".join(words[i:j]), is_bold))
@@ -217,7 +222,7 @@ def _shaping(pdf: FPDF, ltr: bool) -> None:
 
 
 def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
-                    link: Optional[int] = None) -> None:
+                    link: Optional[int] = None, numbered: bool = False) -> None:
     """Renders one right-aligned RTL paragraph with correct bold/regular
     styling and correct word-wrapping, laying out words manually instead
     of going through fpdf2's multi_cell/write.
@@ -263,7 +268,7 @@ def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
         return pieces + [cur]
 
     # ponytail: a single space-less word wider than the line (a long URL) still overflows.
-    words = [(piece, b) for w, b in _tokenize_words(text, prefix=prefix)
+    words = [(piece, b) for w, b in _tokenize_words(text, prefix=prefix, numbered=numbered)
              for piece in (fit_pieces(w, b) if word_width(w, b) > max_w else [w])]
     space_w = word_width(" ", False)
 
@@ -496,7 +501,7 @@ def _write_toc_item(pdf: FPDF, number, title: str, link: Optional[int],
     pdf.ln(1.2 if sub else top_gap)
     pdf.set_right_margin(pdf.r_margin + indent)
     _write_richtext(pdf, f"{number} {title}" if sub else f"{number}. {title}",
-                    size=size - 1.5 if sub else size, link=link)
+                    size=size - 1.5 if sub else size, link=link, numbered=True)
     pdf.set_right_margin(pdf.r_margin - indent)
     pdf.set_text_color(*INK_COLOR)
     pdf.page_dirty = True
@@ -552,7 +557,8 @@ def _write_heading(pdf: FPDF, text: str, level: int) -> float:
     if level == 1:
         pdf.multi_cell(w=pdf.epw, h=sizes[level] * 0.7, text=text, align="C", new_x="LMARGIN", new_y="NEXT")
     else:  # multi_cell puts the "3." of "3. ImageNet ורשתות" left of ImageNet
-        _write_richtext(pdf, f"**{text.replace('**', '')}**", size=sizes[level])
+        _write_richtext(pdf, f"**{text.replace('**', '')}**", size=sizes[level],
+                        numbered=bool(_NUMBERED_RE.match(text)))
     if level <= 2:
         pdf.set_draw_color(*HEADING_COLOR)
         pdf.set_line_width(0.5)

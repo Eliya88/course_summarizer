@@ -104,6 +104,9 @@ def test_list_number_before_english_stays_its_own_token():
     assert words == ["3.", "ImageNet", "ורשתות"]
     assert [w for w, _ in pdf_builder._tokenize_words("**3. ImageNet** ורשתות")][:2] == ["3.", "ImageNet"]
     assert [w for w, _ in pdf_builder._tokenize_words("1.5 GPUs")] == ["1.5 GPUs"]  # not a list number
+    # A sub-topic's number stays at the right edge when its title is English.
+    assert [w for w, _ in pdf_builder._tokenize_words("2.1 LINE", numbered=True)] == ["2.1", "LINE"]
+    assert [w for w, _ in pdf_builder._tokenize_words("**2.2 node2vec**", numbered=True)] == ["2.2", "node2vec"]
 
 
 def test_chapter_topic_list_links_to_each_topic(tmp_path):
