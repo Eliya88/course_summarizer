@@ -35,6 +35,9 @@ WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=yes
+; The in-app updater runs this silently and the [Run] entry below reopens the app, so Restart
+; Manager mustn't reopen it a second time.
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -55,3 +58,5 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; Settings > Install update runs the installer with /SILENT: open the new version when it's done.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
