@@ -141,7 +141,8 @@ class Toggle(QAbstractButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(40, 22)
         self._pos = 1.0 if checked else 0.0
-        self._anim = QPropertyAnimation(self, b"pos", self)
+        # Not "pos": that's QWidget's own position, so animating it moved the whole switch.
+        self._anim = QPropertyAnimation(self, b"knob", self)
         self._anim.setDuration(140)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self.toggled.connect(self._slide)
@@ -159,7 +160,7 @@ class Toggle(QAbstractButton):
         self._pos = v
         self.update()
 
-    pos = Property(float, _get_pos, _set_pos)
+    knob = Property(float, _get_pos, _set_pos)
 
     def sizeHint(self) -> QSize:
         return QSize(40, 22)
