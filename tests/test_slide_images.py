@@ -151,6 +151,24 @@ def test_inline_latex_becomes_plain_text():
     assert plain(code) == code
 
 
+def test_inline_latex_term_is_typeset_as_math():
+    s = pdf_builder._split_inline_math
+    assert s(r"\log \sigma(f(n_i) \cdot f(u)):", bold=True) == ("", r"\log \sigma(f(n_i) \cdot f(u))", ":")
+    assert s(r"\sigma(z) = 1/(1 + e^{-z}).") == ("", r"\sigma(z) = 1/(1 + e^{-z})", ".")
+    assert s("n_i") == ("", "n_i", "")
+    assert s("f(u):", bold=True) == ("", "f(u)", ":")  # a bold symbol term with no LaTeX in it
+    assert s("f(u)") is None and s("AI:", bold=True) is None and s("1.5") is None
+    assert s(r"the loss \mathcal{L}") is None  # English words stay text
+    assert s("file_name.txt") is None and s("https://a.com/x_y") is None
+    assert pdf_builder._render_inline_math(r"\sum_{j=1}^{k}", 11.5)
+    assert pdf_builder._render_inline_math(r"\frac{", 11.5) is None
+
+
+def test_build_pdf_typesets_formula_explanation_bullets(tmp_path):
+    md = "### 1. נושא\n@@F@@ \\sigma(z)\nכאשר:\n- **\\sigma(z)**: הסיגמואיד, \\sigma(z) = 1/(1 + e^{-z}).\n- **k**: מספר."
+    assert pdf_builder.build_pdf(["# שער", md], tmp_path / "out.pdf", chapter_titles=["פרק"]).exists()
+
+
 def test_latin_and_math_runs_are_drawn_left_to_right():
     p = pdf_builder._bidi_pieces
     assert p("T → ∞") == [("T → ∞", True)]
