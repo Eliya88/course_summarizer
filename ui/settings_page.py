@@ -281,13 +281,7 @@ class SettingsPage(QWidget):
         if any(p.busy() for p in getattr(win, "pages", {}).values()):
             QMessageBox.information(self, "Install update", "A run is in progress. Install the update when it's done.")
             return
-        size = f" ({release.size / 1e6:.0f} MB)" if release.size else ""
-        if QMessageBox.question(
-                self, "Install update",
-                f"Download version {release.version}{size} and install it?\n\nThe app closes while it installs and "
-                "opens again when it's done. Your settings, API key and summaries stay.",
-                QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:
-            return
+        # The button itself is the go-ahead: no second "are you sure".
         self.update_btn.setEnabled(False)
         self.install_btn.setEnabled(False)
         last = [-1]
