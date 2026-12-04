@@ -177,6 +177,15 @@ TRANSCRIPT_COVERED_RULE = ("\n\nAn earlier part of this lecture's summary alread
 TRANSCRIPT_LATER_RULE = ("\n\nA later part of this lecture's summary covers the deck's next slides, whose text "
                          "is:\n{later}\nDo not make a topic of their subjects, and when writing your topics leave "
                          "out transcript passages about them, even where they touch your slides.")
+# The same for a deck without a transcript: the digest above holds the whole
+# deck, so an earlier part would otherwise take its topics from the later
+# slides too and the next part would write them again.
+SLIDE_COVERED_RULE = ("\n\nAn earlier part of this lecture's summary already covers these topics:\n{covered}\n"
+                      "Do not make a topic of any of them again.")
+SLIDE_LATER_RULE = ("\n\nThe attached slides are only part of this deck. A later part of this "
+                    "lecture's summary covers the deck's next slides, whose text is:\n{later}\nTake your topics "
+                    "only from the attached slides, not from the course digest, and do not make a topic of "
+                    "the next slides' subjects.")
 TRANSCRIPT_ONLY_AGENDA_RULE = ("\n\nUse at most {max_topics} sub-topics in total, under a few main topics, in the order the lecture discusses them. "
                                "Group consecutive talk on the same theme under one sub-topic, and leave out small "
                                "talk and course logistics. This is a ceiling, not a target: use fewer "
