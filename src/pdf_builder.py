@@ -43,6 +43,7 @@ PAGE_MARGIN = 20                  # left/right page margin, mm
 PAGE_BG = (255, 253, 247)         # warm off-white "paper"
 BACK_COVER_BG = (249, 238, 187)   # slightly yellow notebook-cover tone
 BACK_COVER_RULE_COLOR = (214, 195, 140)  # rule lines a touch darker, to show against the yellow
+HOME_LINK_TEXT = "לעמוד הראשון"  # the link to page 1 on a lecture's first page, when there is no course name
 
 
 class NotebookPDF(FPDF):
@@ -55,6 +56,9 @@ class NotebookPDF(FPDF):
         # at the top of every page. None on the covers, which have no chapter.
         self.chapter_label = None
         self.chapter_link = None  # link id of that chapter's first page
+        self.chapter_start_page = None  # page number where that chapter starts
+        self.home_link = None  # link id of the PDF's first page
+        self.home_text = None  # that link's text: the course name
 
     def add_page(self, *args, **kwargs) -> None:
         super().add_page(*args, **kwargs)
@@ -81,7 +85,25 @@ class NotebookPDF(FPDF):
             # page), not the empty width to its left.
             # The page margin, not r_margin: a page that breaks inside an indented
             # bullet has a wider r_margin at this point.
-            width = min(self.get_string_width(self.chapter_label) + 2, self.w - 2 * PAGE_MARGIN)
+            # A chapter's first page also gets a link back to the PDF's first
+            # page on the left, so moving between chapters takes two clicks
+            # from anywhere: the label above, then this. It reads as the course name.
+            home = self.home_link is not None and self.page_no() == self.chapter_start_page
+            room = self.w - 2 * PAGE_MARGIN
+            if home:
+                text = self.home_text or HOME_LINK_TEXT
+                saved_shaping = self.text_shaping
+                self.set_font(FONT_FAMILY, style="B", size=8)
+                self.set_text_color(*HEADING_COLOR)
+                _shaping(self, not _HEBREW_RE.search(text))  # "Deep Learning" would come out reversed as RTL
+                home_width = min(self.get_string_width(text) + 2, room / 2)
+                self.set_xy(PAGE_MARGIN, 13)
+                self.cell(w=home_width, h=5, text=text, align="L", link=self.home_link)
+                self.text_shaping = saved_shaping
+                room -= home_width + 6
+                self.set_font(FONT_FAMILY, size=8)
+                self.set_text_color(*CHAPTER_LABEL_COLOR)
+            width = min(self.get_string_width(self.chapter_label) + 2, room)
             self.set_xy(self.w - PAGE_MARGIN - width, 13)
             self.cell(w=width, h=5, text=self.chapter_label, align="R",
                       link=self.chapter_link if self.chapter_link is not None else "")
@@ -776,6 +798,8 @@ def build_pdf(sections: List[str], output_path: Path, course_name: str = None,
     # annotations already written on the cover follow along.
     titles = chapter_titles or []
     chapter_links = [pdf.add_link(page=1) for _ in titles]
+    pdf.home_link = pdf.add_link(page=1)
+    pdf.home_text = (course_name or "").strip() or None
 
     for idx, section_md in enumerate(sections):
         chapter_idx = idx - 1  # sections[0] is the cover, which has no chapter
@@ -784,6 +808,7 @@ def build_pdf(sections: List[str], output_path: Path, course_name: str = None,
         if pdf.chapter_link is not None:
             # Retarget before add_page: its header already attaches this link.
             pdf.set_link(pdf.chapter_link, page=pdf.page_no() + 1, y=0)
+        pdf.chapter_start_page = pdf.page_no() + 1
         pdf.add_page()
         _render_section(pdf, section_md, chapter_links=chapter_links if idx == 0 else None)
 
