@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from PIL import Image
 from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.generic import ContentStream
 
@@ -144,11 +145,42 @@ def extract_main_image(pdf_path: Path, page: int, out_dir: Path) -> Optional[Pat
         if key is None:
             return _render_vector_figure(pdf_path, page, out_dir / f"{pdf_path.stem}_p{page}_vec.png")
         img = pg.images[key]  # decodes this one image only
-        out = out_dir / f"{pdf_path.stem}_p{page}{Path(img.name).suffix or '.png'}"
+        suffix = Path(img.name).suffix or ".png"
+        if suffix == ".jp2":
+            return save_jp2_as(img.image, out_dir / f"{pdf_path.stem}_p{page}")
+        out = out_dir / f"{pdf_path.stem}_p{page}{suffix}"
         out.write_bytes(img.data)
         return out
     except Exception:
         return None
+
+
+def save_jp2_as(image: Image.Image, stem: Path) -> Path:
+    """Saves a JPEG-2000 figure as `stem`.jpg, or `stem`.png if it has see-through
+    parts, and returns that path. The PDF builder embeds a JPEG as it is, but has
+    to decode a JPEG-2000 one (slow) and compress it again on every build."""
+    see_through = image.mode in ("RGBA", "LA", "PA") and image.getchannel("A").getextrema()[0] < 255
+    out = stem.with_suffix(".png" if see_through else ".jpg")
+    tmp = out.with_name(f"{out.stem}.tmp{out.suffix}")
+    if see_through:
+        image.save(tmp)
+    else:
+        image.convert("RGB").save(tmp, quality=92)
+    tmp.replace(out)  # whole or not at all
+    return out
+
+
+def embeddable_figure(path: Path) -> Path:
+    """`path`, or for a JPEG-2000 figure (in caches made before figures were saved
+    as .jpg) its .jpg/.png copy beside it, made the first time it's needed."""
+    if path.suffix.lower() != ".jp2":
+        return path
+    for suffix in (".jpg", ".png"):
+        if path.with_suffix(suffix).exists():
+            return path.with_suffix(suffix)
+    with Image.open(path) as image:
+        image.load()
+        return save_jp2_as(image, path.with_suffix(""))
 
 
 # A chart or diagram drawn as vectors (e.g. a PowerPoint/Excel chart) is
