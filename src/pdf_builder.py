@@ -12,22 +12,32 @@ its built-in `markdown=True` cell option to bold `**text**` spans.
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import os
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
 from matplotlib.mathtext import MathTextParser
 from fpdf import FPDF
 from fpdf.enums import MethodReturnValue
+from fpdf.image_parsing import SETTINGS as IMAGE_SETTINGS
 from PIL import Image
 
-from .paths import resource
+from .paths import data_dir, resource
+from .pdf_utils import embeddable_figure
+
+# fpdf2 decodes every PNG figure and compresses it again on each build; zlib's
+# default level 6 spends about half again the time of level 3 for ~15% smaller
+# figures. Lossless either way, and only image streams use this setting.
+IMAGE_SETTINGS.compression_level = 3
 
 FONT_FAMILY = "PlaypenHebrew"
 FONT_PATH = resource("assets/fonts/PlaypenSansHebrew.ttf")
@@ -124,9 +134,45 @@ class NotebookPDF(FPDF):
         self.cell(0, 8, str(self.page_no()), align="C")
 
 
+_FONT_WEIGHTS = {"": 420, "B": 750}
+_static_fonts: dict = {}  # weight -> its static font file, once made or found in this process
+
+
+def _static_font_path(weight: int) -> Path:
+    """Playpen Sans Hebrew is a variable font. Cutting one weight out of it
+    (what add_font's `variations` does) takes seconds, on every build, so each
+    weight is cut once and kept as a static font in the data folder. The file
+    name has a hash of the source font and the fontTools version, so a new
+    font or fontTools makes a new file."""
+    if weight in _static_fonts and _static_fonts[weight].exists():
+        return _static_fonts[weight]
+    import fontTools
+    from fontTools import ttLib
+    from fontTools.varLib import instancer
+
+    tag = hashlib.sha1(FONT_PATH.read_bytes() + fontTools.version.encode()).hexdigest()[:10]
+    path = data_dir() / "cache" / "fonts" / f"{FONT_PATH.stem}-w{weight}-{tag}.ttf"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # The same calls add_font makes, so the font comes out the same.
+        font = ttLib.TTFont(str(FONT_PATH), recalcTimestamp=False, recalcBBoxes=False, lazy=True)
+        instancer.instantiateVariableFont(font, {"wght": weight}, inplace=True, static=True)
+        tmp = path.with_name(f"{path.stem}.{os.getpid()}.tmp")
+        font.save(str(tmp))
+        os.replace(tmp, path)  # whole or not at all, if two builds race
+    _static_fonts[weight] = path
+    return path
+
+
 def _register_font(pdf: FPDF) -> None:
-    pdf.add_font(FONT_FAMILY, style="", fname=str(FONT_PATH), variations={"wght": 420})
-    pdf.add_font(FONT_FAMILY, style="B", fname=str(FONT_PATH), variations={"wght": 750})
+    for style, weight in _FONT_WEIGHTS.items():
+        before = set(pdf.fonts)
+        pdf.add_font(FONT_FAMILY, style=style, fname=str(_static_font_path(weight)))
+        # Given `variations`, fpdf2 embeds the cut weight but shapes text with
+        # HarfBuzz from the variable font file itself, at its default weight.
+        # The layout has always come from that, so HarfBuzz keeps reading it.
+        for key in set(pdf.fonts) - before:
+            pdf.fonts[key].ttffile = FONT_PATH
     # Playpen has no Greek, so Greek words fall back to Arial where Windows has it.
     if FALLBACK_FONT_PATH.exists() and FALLBACK_BOLD_PATH.exists():
         pdf.add_font(FALLBACK_FAMILY, style="", fname=str(FALLBACK_FONT_PATH))
@@ -284,44 +330,140 @@ def _bold_mathtext(tex: str) -> str:
     return _BOLD_MATH_TOKEN_RE.sub(bold, tex)
 
 
-def _parse_inline_math(tex: str, size: float):
-    return MathTextParser("agg").parse(f"${tex}$", dpi=_MATH_DPI, prop=FontProperties(size=size * _INLINE_MATH_SIZE))
+# One parser for the whole run: it remembers what it parsed, and making one
+# per expression threw that away.
+_MATH_PARSER = MathTextParser("agg")
+# Bump when the rendering below changes, so the disk cache (see _math_cache_get)
+# stops serving images drawn the old way.
+_MATH_RENDER_VERSION = 2
+_MATH_FAILED = "failed"
+_math_index: Optional[dict] = None  # cache key -> (path, px width, px height, depth px), or _MATH_FAILED
+
+
+@lru_cache(maxsize=None)
+def _font_prop(size_pt: float) -> FontProperties:
+    return FontProperties(size=size_pt)
+
+
+def _parse_math(tex: str, size_pt: float):
+    return _MATH_PARSER.parse(f"${tex}$", dpi=_MATH_DPI, prop=_font_prop(size_pt))
+
+
+def _math_dir() -> Path:
+    return data_dir() / "cache" / "math"
+
+
+def _math_key(*parts) -> str:
+    """A cache key for a math image: everything its pixels depend on."""
+    raw = repr((parts, _MATH_DPI, matplotlib.__version__, _MATH_RENDER_VERSION))
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _math_cache_get(key: str):
+    """(path, px width, px height, depth px) of a cached math image,
+    _MATH_FAILED if it didn't parse last time, None if it isn't cached.
+    Files are named <key>_<w>x<h>x<depth>.png (or <key>_failed), so one look
+    at the folder lists them all."""
+    global _math_index
+    if _math_index is None:
+        _math_index = {}
+        try:
+            entries = list(os.scandir(_math_dir()))
+        except OSError:
+            entries = []
+        for entry in entries:
+            k, _, rest = entry.name.partition("_")
+            if rest == _MATH_FAILED:
+                _math_index[k] = _MATH_FAILED
+            elif rest.endswith(".png"):
+                try:
+                    w, h, depth = rest[:-4].split("x")
+                    _math_index[k] = (Path(entry.path), int(w), int(h), float(depth))
+                except ValueError:
+                    continue
+    hit = _math_index.get(key)
+    if hit is not None and hit != _MATH_FAILED and not hit[0].exists():
+        del _math_index[key]  # the cache folder was cleared since
+        return None
+    return hit
+
+
+def _math_cache_put(key: str, rgba: Optional[np.ndarray] = None, depth: float = 0.0, png: Optional[bytes] = None):
+    """Saves a rendered math image, given as pixels or as PNG bytes (or, with
+    neither, that it didn't parse) and returns what _math_cache_get returns
+    for it from now on."""
+    _math_cache_get(key)  # loads the index
+    folder = _math_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    if rgba is None and png is None:
+        (folder / f"{key}_{_MATH_FAILED}").touch()
+        _math_index[key] = _MATH_FAILED
+        return _MATH_FAILED
+    if png is not None:
+        w, h = Image.open(io.BytesIO(png)).size
+    else:
+        h, w = rgba.shape[:2]
+    path = folder / f"{key}_{w}x{h}x{depth!r}.png"
+    tmp = path.with_name(f"{key}.{os.getpid()}.tmp")
+    if png is not None:
+        tmp.write_bytes(png)
+    else:
+        Image.fromarray(rgba, "RGBA").save(tmp, format="PNG")
+    os.replace(tmp, path)  # whole or not at all, if two builds race
+    _math_index[key] = (path, w, h, depth)
+    return _math_index[key]
+
+
+def _colored(alpha: np.ndarray, color: Tuple[int, int, int]) -> np.ndarray:
+    rgba = np.zeros((*alpha.shape, 4), dtype=np.uint8)
+    rgba[..., :3] = color
+    rgba[..., 3] = alpha
+    return rgba
 
 
 def _render_inline_math(body: str, size: float, color: Tuple[int, int, int] = INK_COLOR,
-                        bold: bool = False, underline: bool = False) -> Optional[Tuple[bytes, float, float, float]]:
+                        bold: bool = False, underline: bool = False) -> Optional[Tuple[Path, float, float, float]]:
     """A short LaTeX expression typeset at the body text's size, as
-    (png, width mm, height mm, depth mm below the baseline), or None if
+    (png path, width mm, height mm, depth mm below the baseline), or None if
     mathtext can't parse it. A bold one (the term a formula's explanation
     bullet opens with) is set in bold, and underlined too when `underline`,
-    so it reads as the term."""
+    so it reads as the term. Kept on disk across runs (see _math_cache_get)."""
     key = (body, size, color, bold, underline)
     if key not in _inline_math_cache:
+        result = None
         try:
             tex = _to_mathtext(body)
-            parsed = None
-            if bold:
+            bold_tex = _bold_mathtext(tex) if bold else ""
+            size_pt = size * _INLINE_MATH_SIZE
+            disk_key = _math_key("inline", tex, bold_tex, size_pt, color, underline)
+            cached = _math_cache_get(disk_key)
+            if cached is None:
+                parsed = None
+                if bold:
+                    try:
+                        parsed = _parse_math(bold_tex, size_pt)
+                    except Exception:
+                        pass  # not everything takes \boldsymbol; thin (and underlined) is still the term
                 try:
-                    parsed = _parse_inline_math(_bold_mathtext(tex), size)
+                    parsed = parsed or _parse_math(tex, size_pt)
                 except Exception:
-                    pass  # not everything takes \boldsymbol; thin (and underlined) is still the term
-            parsed = parsed or _parse_inline_math(tex, size)
-            alpha = np.asarray(parsed.image, dtype=np.uint8)
-            depth = parsed.depth
-            if underline:
-                line = np.zeros((_UNDERLINE_GAP + _UNDERLINE_PX, alpha.shape[1]), dtype=np.uint8)
-                line[_UNDERLINE_GAP:] = 255
-                alpha = np.vstack([alpha, line])
-                depth += _UNDERLINE_GAP + _UNDERLINE_PX
-            rgba = np.zeros((*alpha.shape, 4), dtype=np.uint8)
-            rgba[..., :3] = color
-            rgba[..., 3] = alpha
-            buf = io.BytesIO()
-            Image.fromarray(rgba, "RGBA").save(buf, format="PNG")
-            mm = 25.4 / _MATH_DPI
-            _inline_math_cache[key] = (buf.getvalue(), alpha.shape[1] * mm, alpha.shape[0] * mm, depth * mm)
+                    _math_cache_put(disk_key)
+                    raise
+                alpha = np.asarray(parsed.image, dtype=np.uint8)
+                depth = parsed.depth
+                if underline:
+                    line = np.zeros((_UNDERLINE_GAP + _UNDERLINE_PX, alpha.shape[1]), dtype=np.uint8)
+                    line[_UNDERLINE_GAP:] = 255
+                    alpha = np.vstack([alpha, line])
+                    depth += _UNDERLINE_GAP + _UNDERLINE_PX
+                cached = _math_cache_put(disk_key, _colored(alpha, color), depth)
+            if cached != _MATH_FAILED:
+                path, w, h, depth = cached
+                mm = 25.4 / _MATH_DPI
+                result = (path, w * mm, h * mm, depth * mm)
         except Exception:
-            _inline_math_cache[key] = None
+            result = None
+        _inline_math_cache[key] = result
     return _inline_math_cache[key]
 
 
@@ -334,17 +476,36 @@ def _render_inline_math(body: str, size: float, color: Tuple[int, int, int] = IN
 _LTR_RUN_RE = re.compile(r"([^\s֐-׿\-־][^֐-׿]*?)(?=[.,:;!?]*\s*(?:[֐-׿]|$))")
 
 
+@lru_cache(maxsize=16384)
 def _bidi_pieces(word: str) -> List[Tuple[str, bool]]:
-    """(text, is_ltr) pieces of a word in reading order."""
+    """(text, is_ltr) pieces of a word in reading order. Cached, so don't change the list."""
     parts = _LTR_RUN_RE.split(word)
     return [(p, i % 2 == 1 and bool(re.search(r"[A-Za-z0-9]", p))) for i, p in enumerate(parts) if p]
 
 
+_SHAPING = {True: ("ltr", "latn", "en"), False: ("rtl", "hebr", "he")}
+
+
 def _shaping(pdf: FPDF, ltr: bool) -> None:
-    if ltr:
-        pdf.set_text_shaping(use_shaping_engine=True, direction="ltr", script="latn", language="en")
-    else:
-        pdf.set_text_shaping(use_shaping_engine=True, direction="rtl", script="hebr", language="he")
+    direction, script, language = _SHAPING[ltr]
+    current = pdf.text_shaping
+    if current and current["script"] == script and current["language"] == language and not current["features"]:
+        return  # already set: words switch back and forth, tens of thousands of times a build
+    pdf.set_text_shaping(use_shaping_engine=True, direction=direction, script=script, language=language)
+
+
+def _text_width(pdf: FPDF, text: str, bold: bool, size: float) -> float:
+    """get_string_width in the body font, remembered per document: a build
+    measures the same words over and over, and each measure runs the shaper.
+    The width depends on the shaping in effect, so that is part of the key."""
+    pdf.set_font(FONT_FAMILY, style="B" if bold else "", size=size)
+    shaping = pdf.text_shaping
+    key = (text, bold, size, shaping and shaping["script"])
+    memo = pdf.__dict__.setdefault("_width_memo", {})
+    width = memo.get(key)
+    if width is None:
+        width = memo[key] = pdf.get_string_width(text)
+    return width
 
 
 def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
@@ -373,8 +534,7 @@ def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
     text = _INLINE_MATH_RE.sub(lambda m: m[1], text)
 
     def word_width(word: str, bold: bool) -> float:
-        pdf.set_font(FONT_FAMILY, style="B" if bold else "", size=size)
-        return pdf.get_string_width(word)
+        return _text_width(pdf, word, bold, size)
 
     right_edge = pdf.w - pdf.r_margin
     max_w = right_edge - pdf.l_margin
@@ -454,7 +614,7 @@ def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
                     pdf.set_xy(x, y)
                     pdf.cell(w=trail_w, h=h, text=trail)
                 # Text is drawn c_margin into its cell; the image is moved the same way.
-                pdf.image(io.BytesIO(png), x=x + trail_w + pdf.c_margin, y=y + baseline - (img_h - depth), w=img_w, h=img_h)
+                pdf.image(str(png), x=x + trail_w + pdf.c_margin, y=y + baseline - (img_h - depth), w=img_w, h=img_h)
                 if lead:
                     pdf.set_xy(x + trail_w + img_w, y)
                     pdf.cell(w=word_width(lead, is_bold), h=h, text=lead)
@@ -518,26 +678,45 @@ def _split_cases(latex_body: str) -> List[str]:
     return rows
 
 
-def _render_math_image(latex_body: str) -> Optional[io.BytesIO]:
+def _draw_formula_png(tex: str) -> bytes:
+    """A standalone formula drawn as it always was (a figure saved with a
+    tight box), so its size, and with it the page layout, stays the same.
+    A bare Figure, not pyplot: same pixels, nothing global to close."""
+    r, g, b = INK_COLOR
+    fig = Figure(figsize=(0.1, 0.1))
+    FigureCanvasAgg(fig)
+    fig.patch.set_alpha(0.0)
+    fig.text(0.5, 0.5, f"${tex}$", fontsize=_MATH_FONT_SIZE, ha="center", va="center",
+             color=f"#{r:02x}{g:02x}{b:02x}")
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=_MATH_DPI, transparent=True, bbox_inches="tight", pad_inches=0.08)
+    return buf.getvalue()
+
+
+def _render_math_image(latex_body: str) -> Optional[Tuple[Path, int, int]]:
     """Renders a LaTeX math expression via matplotlib's "mathtext" parser -
     a real subset of LaTeX math syntax (\\frac, \\sum, \\sqrt, sub/superscripts,
     Greek letters, \\left(...\\right), etc.) that needs no system LaTeX
-    install - to an in-memory transparent PNG. Returns None if the
+    install - to a transparent PNG, as (path, px width, px height). Kept on
+    disk across runs (see _math_cache_get). Returns None if the
     expression fails to parse, so the caller can fall back to plain text
     instead of crashing the whole build over one malformed formula."""
     try:
-        r, g, b = INK_COLOR
-        color = f"#{r:02x}{g:02x}{b:02x}"
-        fig = plt.figure(figsize=(0.1, 0.1))
-        fig.patch.set_alpha(0.0)
-        fig.text(0.5, 0.5, f"${_to_mathtext(latex_body)}$",fontsize=_MATH_FONT_SIZE, ha="center", va="center", color=color)
-        buf = io.BytesIO()
-        fig.savefig(buf, format="png", dpi=_MATH_DPI, transparent=True, bbox_inches="tight", pad_inches=0.08)
-        plt.close(fig)
-        buf.seek(0)
-        return buf
+        tex = _to_mathtext(latex_body)
+        key = _math_key("formula", tex, _MATH_FONT_SIZE, INK_COLOR)
+        cached = _math_cache_get(key)
+        if cached is None:
+            try:
+                png = _draw_formula_png(tex)
+            except Exception:
+                _math_cache_put(key)
+                raise
+            cached = _math_cache_put(key, png=png)
+        if cached == _MATH_FAILED:
+            return None
+        path, w, h, _ = cached
+        return path, w, h
     except Exception:
-        plt.close("all")
         return None
 
 
@@ -588,14 +767,13 @@ def _write_formula(pdf: FPDF, text: str, top_gap: float = 4.0) -> None:
         return
     pdf.ln(top_gap)
 
-    img_buf = _render_math_image(text)
-    if img_buf is None:
+    rendered = _render_math_image(text)
+    if rendered is None:
         _write_formula_text_fallback(pdf, text)
         pdf.page_dirty = True
         return
 
-    img = Image.open(img_buf)
-    px_w, px_h = img.size
+    img_path, px_w, px_h = rendered
     img_w_mm = px_w / _MATH_DPI * 25.4
     img_h_mm = px_h / _MATH_DPI * 25.4
 
@@ -618,8 +796,7 @@ def _write_formula(pdf: FPDF, text: str, top_gap: float = 4.0) -> None:
     pdf.set_line_width(0.4)
     pdf.rect(box_x, box_y, box_w, box_h)
 
-    img_buf.seek(0)
-    pdf.image(img_buf, x=box_x + pad_x, y=box_y + pad_y, w=img_w_mm, h=img_h_mm)
+    pdf.image(str(img_path), x=box_x + pad_x, y=box_y + pad_y, w=img_w_mm, h=img_h_mm)
     pdf.set_y(box_y + box_h)
     pdf.page_dirty = True
 
@@ -629,6 +806,7 @@ def _write_image(pdf: FPDF, path: str, top_gap: float = 4.0) -> None:
     taller than a page. Skipped silently if the image file is gone (e.g. the
     cache folder was deleted) or can't be decoded."""
     try:
+        path = str(embeddable_figure(Path(path)))
         with Image.open(path) as img:
             px_w, px_h = img.size
     except Exception:

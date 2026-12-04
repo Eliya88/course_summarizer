@@ -40,7 +40,7 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 from src.config import (attach_transcripts, discover_book_config, discover_course_config, lecture_numbers,
                         load_course_config, parse_chapters, parse_range, range_label)
-from src.keep_notes import carry_notes, count_notes
+from src.keep_notes import carry_notes_many, count_notes
 from src.pdf_builder import build_pdf
 from src.pipeline import is_cached, run
 
@@ -174,8 +174,8 @@ def main(argv: list[str] | None = None) -> None:
         course_name=title,
         chapter_titles=[u.name for u in units],
     )
-    for p in previous:
-        _carry_notes(p, output_path)
+    if previous:
+        _carry_notes(previous, output_path)
     print(f"\nDone. Wrote: {output_path}")
     if copy_to:
         try:
@@ -197,17 +197,22 @@ def _back_up_notes(pdf_path: Path, backup_dir: Path) -> Path | None:
     return backup
 
 
-def _carry_notes(previous: Path, output_path: Path) -> None:
+def _carry_notes(previous: list[Path], output_path: Path) -> None:
+    """Carries the highlights from each saved copy into the new PDF, in one pass."""
     try:
-        result = carry_notes(previous, output_path)
+        results = carry_notes_many(previous, output_path)
     except Exception as e:  # never lose the new PDF over this
-        print(f"  Couldn't carry your highlights over ({e}). They're still in {previous}")
+        print(f"  Couldn't carry your highlights over ({e}). They're still in {', '.join(map(str, previous))}")
         return
-    print(f"  Carried {result.kept} highlights and notes into the new PDF.")
-    if result.lost_pages:
-        pages = ", ".join(map(str, sorted(set(result.lost_pages))))
-        print(f"  {len(result.lost_pages)} couldn't be placed - their text changed (old pages {pages}). "
-              f"They're still in {previous}")
+    for p, result in zip(previous, results):
+        if result.error is not None:
+            print(f"  Couldn't carry your highlights over ({result.error}). They're still in {p}")
+            continue
+        print(f"  Carried {result.kept} highlights and notes into the new PDF.")
+        if result.lost_pages:
+            pages = ", ".join(map(str, sorted(set(result.lost_pages))))
+            print(f"  {len(result.lost_pages)} couldn't be placed - their text changed (old pages {pages}). "
+                  f"They're still in {p}")
 
 
 if __name__ == "__main__":
