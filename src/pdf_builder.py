@@ -952,7 +952,11 @@ def _render_section(pdf: FPDF, section_md: str,
 
         img_match = _IMG_RE.match(line.strip())
         if img_match:
-            _write_image(pdf, img_match.group(1).strip())
+            # Summaries cached before the pipeline's marker fix can hold two
+            # figures glued onto one line ("...p10.jpg@@IMG@@ ...p11.jpg").
+            for path in img_match.group(1).split("@@IMG@@"):
+                if path.strip():
+                    _write_image(pdf, path.strip())
             continue
 
         heading_match = _HEADING_RE.match(line)
