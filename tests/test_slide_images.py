@@ -185,6 +185,23 @@ def test_inline_latex_term_is_typeset_as_math():
     assert pdf_builder._render_inline_math(r"\frac{", 11.5) is None
 
 
+def test_bold_term_is_bold_down_to_its_subscripts_and_underlined():
+    b = pdf_builder._bold_mathtext
+    # Each symbol on its own, so subscripts get bold too; "·" stays out to keep its spacing.
+    assert b(r"\sigma(f(n_i) \cdot f(u))") == (r"\boldsymbol{\sigma}\boldsymbol{(f(n}_\boldsymbol{i}\boldsymbol{)} "
+                                               r"\cdot \boldsymbol{f(u))}")
+    assert b(r"\log x") == r"\mathbf{log}\, \boldsymbol{x}"
+    assert b(r"\frac{1}{T} \sum_{t=1}^{T} x_t") == (r"\frac{\boldsymbol{1}}{\boldsymbol{T}} \sum_{\boldsymbol{t}"
+                                                    r"=\boldsymbol{1}}^{\boldsymbol{T}} \boldsymbol{x}_\boldsymbol{t}")
+    assert b(r"(-f(n))") == r"\boldsymbol{(-f(n))}"  # a sign keeps its place
+    body = r"\mathbb{E}_{n \sim P_n} [\log \sigma(-f(n) \cdot f(u))]"
+    plain = pdf_builder._render_inline_math(body, 11.5)
+    bold = pdf_builder._render_inline_math(body, 11.5, bold=True, underline=True)
+    heading = pdf_builder._render_inline_math(body, 11.5, bold=True)
+    assert bold[2] > plain[2] and bold[3] > plain[3]  # the underline hangs below the baseline
+    assert heading[2] == plain[2] and heading[1] > plain[1] * 0.98  # bold, no underline
+
+
 def test_build_pdf_typesets_formula_explanation_bullets(tmp_path):
     md = "### 1. נושא\n@@F@@ \\sigma(z)\nכאשר:\n- **\\sigma(z)**: הסיגמואיד, \\sigma(z) = 1/(1 + e^{-z}).\n- **k**: מספר."
     assert pdf_builder.build_pdf(["# שער", md], tmp_path / "out.pdf", chapter_titles=["פרק"]).exists()

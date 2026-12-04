@@ -252,24 +252,74 @@ def _split_inline_math(token: str, bold: bool = False) -> Optional[Tuple[str, st
 _inline_math_cache: dict = {}
 
 
-def _render_inline_math(body: str, size: float, color: Tuple[int, int, int] = INK_COLOR
-                        ) -> Optional[Tuple[bytes, float, float, float]]:
+# mathtext's \boldsymbol only thickens the symbols directly inside it: a
+# subscript, a fraction's parts or a sum's limits stay thin. So a bold term
+# wraps each symbol on its own: "f(n_i)" -> "\boldsymbol{f(n}_\boldsymbol{i}\boldsymbol{)}".
+_BOLD_MATH_TOKEN_RE = re.compile(
+    r"(?P<keep>\\(?:mathbb|mathcal|mathrm|text|operatorname|mathbf|mathit)\{[^{}]*\}"  # a styled group as is
+    r"|\\(?:left|right|big|Big|bigg|Bigg)[lr]?\\?[^A-Za-z\s]?)"                       # a sized delimiter as is
+    r"|(?P<op>\\(?:log|ln|exp|max|min|arg|sin|cos|tan|tanh|softmax)(?![A-Za-z]))"     # an operator name
+    r"|(?P<cmd>\\[A-Za-z]+)"
+    r"|(?<=[_^])(?P<script>[A-Za-z0-9])"  # an unbraced sub/superscript is one character
+    r"|(?P<sym>(?:[A-Za-z0-9()\[\],.|/'!]|(?:^|(?<=[(\[,]))-)+)")  # a "-" after "(" is a sign
+# Commands that are symbols, so \boldsymbol takes them; the rest (\frac, \sum,
+# \sqrt, \hat...) shape what follows and are left alone. So are operators and
+# relations (+, =, \cdot, \sim...): inside \boldsymbol they lose their spacing.
+_BOLD_SYMBOL_CMDS = set("alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa lambda "
+                        "mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi "
+                        "Pi Sigma Phi Psi Omega infty partial nabla ell".split())
+_UNDERLINE_GAP, _UNDERLINE_PX = 6, 4  # px at _MATH_DPI, under a bold term
+
+
+def _bold_mathtext(tex: str) -> str:
+    """tex with every symbol in it set bold, subscripts and fractions included."""
+    def bold(m: re.Match) -> str:
+        if m["op"]:  # \mathbf drops the operator's space after it, so it's put back
+            return r"\mathbf{" + m["op"][1:] + r"}\,"
+        if m["cmd"]:
+            return r"\boldsymbol{" + m["cmd"] + "}" if m["cmd"][1:] in _BOLD_SYMBOL_CMDS else m["cmd"]
+        if m["script"] or m["sym"]:
+            return r"\boldsymbol{" + m[0] + "}"
+        return m[0]
+    return _BOLD_MATH_TOKEN_RE.sub(bold, tex)
+
+
+def _parse_inline_math(tex: str, size: float):
+    return MathTextParser("agg").parse(f"${tex}$", dpi=_MATH_DPI, prop=FontProperties(size=size * _INLINE_MATH_SIZE))
+
+
+def _render_inline_math(body: str, size: float, color: Tuple[int, int, int] = INK_COLOR,
+                        bold: bool = False, underline: bool = False) -> Optional[Tuple[bytes, float, float, float]]:
     """A short LaTeX expression typeset at the body text's size, as
     (png, width mm, height mm, depth mm below the baseline), or None if
-    mathtext can't parse it."""
-    key = (body, size, color)
+    mathtext can't parse it. A bold one (the term a formula's explanation
+    bullet opens with) is set in bold, and underlined too when `underline`,
+    so it reads as the term."""
+    key = (body, size, color, bold, underline)
     if key not in _inline_math_cache:
         try:
-            parsed = MathTextParser("agg").parse(
-                f"${_to_mathtext(body)}$", dpi=_MATH_DPI, prop=FontProperties(size=size * _INLINE_MATH_SIZE))
+            tex = _to_mathtext(body)
+            parsed = None
+            if bold:
+                try:
+                    parsed = _parse_inline_math(_bold_mathtext(tex), size)
+                except Exception:
+                    pass  # not everything takes \boldsymbol; thin (and underlined) is still the term
+            parsed = parsed or _parse_inline_math(tex, size)
             alpha = np.asarray(parsed.image, dtype=np.uint8)
+            depth = parsed.depth
+            if underline:
+                line = np.zeros((_UNDERLINE_GAP + _UNDERLINE_PX, alpha.shape[1]), dtype=np.uint8)
+                line[_UNDERLINE_GAP:] = 255
+                alpha = np.vstack([alpha, line])
+                depth += _UNDERLINE_GAP + _UNDERLINE_PX
             rgba = np.zeros((*alpha.shape, 4), dtype=np.uint8)
             rgba[..., :3] = color
             rgba[..., 3] = alpha
             buf = io.BytesIO()
             Image.fromarray(rgba, "RGBA").save(buf, format="PNG")
             mm = 25.4 / _MATH_DPI
-            _inline_math_cache[key] = (buf.getvalue(), alpha.shape[1] * mm, alpha.shape[0] * mm, parsed.depth * mm)
+            _inline_math_cache[key] = (buf.getvalue(), alpha.shape[1] * mm, alpha.shape[0] * mm, depth * mm)
         except Exception:
             _inline_math_cache[key] = None
     return _inline_math_cache[key]
@@ -298,7 +348,7 @@ def _shaping(pdf: FPDF, ltr: bool) -> None:
 
 
 def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
-                    link: Optional[int] = None, numbered: bool = False) -> None:
+                    link: Optional[int] = None, numbered: bool = False, underline_terms: bool = True) -> None:
     """Renders one right-aligned RTL paragraph with correct bold/regular
     styling and correct word-wrapping, laying out words manually instead
     of going through fpdf2's multi_cell/write.
@@ -349,7 +399,8 @@ def _write_richtext(pdf: FPDF, text: str, size: float, prefix: str = "",
     words = []
     for w, b in _tokenize_words(text, prefix=prefix, numbered=numbered):
         split = None if _HEBREW_RE.search(w) else _split_inline_math(w, b)
-        img = split and _render_inline_math(split[1], size, tuple(int(c) for c in pdf.text_color.colors255))
+        img = split and _render_inline_math(split[1], size, tuple(int(c) for c in pdf.text_color.colors255),
+                                               b, b and underline_terms)
         if img:
             words.append((w, b, (split[0], *img, split[2])))
             continue
@@ -672,7 +723,7 @@ def _write_heading(pdf: FPDF, text: str, level: int) -> float:
     if level == 1:
         pdf.multi_cell(w=pdf.epw, h=sizes[level] * 0.7, text=text, align="C", new_x="LMARGIN", new_y="NEXT")
     else:  # multi_cell puts the "3." of "3. ImageNet ורשתות" left of ImageNet
-        _write_richtext(pdf, f"**{text.replace('**', '')}**", size=sizes[level],
+        _write_richtext(pdf, f"**{text.replace('**', '')}**", size=sizes[level], underline_terms=False,
                         numbered=bool(_NUMBERED_RE.match(text)))
     if level <= 2:
         pdf.set_draw_color(*HEADING_COLOR)
