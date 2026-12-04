@@ -49,6 +49,20 @@ def test_build_pdf_draws_images_and_skips_bad_ones(tmp_path):
     assert out.exists()
 
 
+def test_two_figures_glued_onto_one_line_are_both_drawn(tmp_path, monkeypatch):
+    """Summaries cached before the pipeline fix can hold "@@IMG@@ a.png@@IMG@@ b.png"."""
+    a, b = tmp_path / "a.png", tmp_path / "b.png"
+    for p in (a, b):
+        Image.new("RGB", (300, 200), "blue").save(p)
+    drawn = []
+    monkeypatch.setattr(pdf_builder, "_write_image", lambda pdf, path, top_gap=4.0: drawn.append(path))
+    pdf = pdf_builder.NotebookPDF()
+    pdf_builder._register_font(pdf)
+    pdf.add_page()
+    pdf_builder._render_section(pdf, f"text\n@@IMG@@ {a}@@IMG@@ {b}\n@@IMG@@ {a}")
+    assert drawn == [str(a), str(b), str(a)]
+
+
 def test_empty_heading_is_skipped(monkeypatch):
     headings = []
     monkeypatch.setattr(pdf_builder, "_write_heading", lambda pdf, text, level: headings.append(text))
