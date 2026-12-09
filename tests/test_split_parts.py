@@ -134,6 +134,35 @@ def test_later_part_with_transcript_skips_earlier_topics(tmp_path, monkeypatch):
     assert glossaries[1].endswith(pipeline.prompts.GLOSSARY_COVERED_RULE.format(terms="Helot"))
 
 
+def test_slide_only_parts_keep_to_their_own_slides(tmp_path, monkeypatch):
+    """The digest holds the whole deck: without these rules part 1 took the
+    later slides' topics from it and part 2 wrote them again."""
+    (tmp_path / "lec").mkdir()
+    make_pdf(tmp_path / "lec" / "L1.pdf", 4)
+    course = SimpleNamespace(
+        course_name="C", model="m", output_dir=tmp_path / "out", lectures_dir=tmp_path / "lec",
+        exercises_dir=tmp_path / "ex", book=False, focus="", instructions="",
+    )
+    monkeypatch.setattr(Unit, "cache_key", lambda self, c: "k")
+    monkeypatch.setattr(pipeline.pdf_utils, "extract_text", lambda p: f"text of {p.name}")
+    agendas = []
+    monkeypatch.setattr(pipeline.claude_client, "pdf_document", lambda p: p.name)
+    monkeypatch.setattr(pipeline.claude_client, "Chat", lambda *a, **kw: None)
+
+    def fake_send(chat, parts):
+        if parts[0].startswith("Here is the full-course"):
+            agendas.append(parts[0])
+        return "1. Alpha\n2. Beta"
+
+    monkeypatch.setattr(pipeline.claude_client, "send", fake_send)
+    pipeline.process_unit(None, course, Unit(name="L1", lecture_files=["L1.pdf"]), digest="d", use_cache=False)
+
+    assert agendas[0].endswith(pipeline.prompts.SLIDE_LATER_RULE.format(later="text of L1_p3-4.pdf"))
+    assert "already covers" not in agendas[0]
+    assert pipeline.prompts.SLIDE_COVERED_RULE.format(covered="- Alpha\n- Beta") in agendas[1]
+    assert "later part" not in agendas[1] and "transcript" not in agendas[1].lower()
+
+
 def test_slide_agenda_allows_one_topic_per_three_slides(tmp_path, monkeypatch):
     make_pdf(tmp_path / "L2.pdf", 24)
     course = SimpleNamespace(model="m", book=False, focus="", instructions="", output_dir=tmp_path / "out")

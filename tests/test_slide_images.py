@@ -49,6 +49,20 @@ def test_build_pdf_draws_images_and_skips_bad_ones(tmp_path):
     assert out.exists()
 
 
+def test_two_figures_glued_onto_one_line_are_both_drawn(tmp_path, monkeypatch):
+    """Summaries cached before the pipeline fix can hold "@@IMG@@ a.png@@IMG@@ b.png"."""
+    a, b = tmp_path / "a.png", tmp_path / "b.png"
+    for p in (a, b):
+        Image.new("RGB", (300, 200), "blue").save(p)
+    drawn = []
+    monkeypatch.setattr(pdf_builder, "_write_image", lambda pdf, path, top_gap=4.0: drawn.append(path))
+    pdf = pdf_builder.NotebookPDF()
+    pdf_builder._register_font(pdf)
+    pdf.add_page()
+    pdf_builder._render_section(pdf, f"text\n@@IMG@@ {a}@@IMG@@ {b}\n@@IMG@@ {a}")
+    assert drawn == [str(a), str(b), str(a)]
+
+
 def test_empty_heading_is_skipped(monkeypatch):
     headings = []
     monkeypatch.setattr(pdf_builder, "_write_heading", lambda pdf, text, level: headings.append(text))
@@ -104,6 +118,9 @@ def test_list_number_before_english_stays_its_own_token():
     assert words == ["3.", "ImageNet", "ורשתות"]
     assert [w for w, _ in pdf_builder._tokenize_words("**3. ImageNet** ורשתות")][:2] == ["3.", "ImageNet"]
     assert [w for w, _ in pdf_builder._tokenize_words("1.5 GPUs")] == ["1.5 GPUs"]  # not a list number
+    # A sub-topic's number stays at the right edge when its title is English.
+    assert [w for w, _ in pdf_builder._tokenize_words("2.1 LINE", numbered=True)] == ["2.1", "LINE"]
+    assert [w for w, _ in pdf_builder._tokenize_words("**2.2 node2vec**", numbered=True)] == ["2.2", "node2vec"]
 
 
 def test_chapter_topic_list_links_to_each_topic(tmp_path):
@@ -113,8 +130,51 @@ def test_chapter_topic_list_links_to_each_topic(tmp_path):
     reader = pypdf.PdfReader(out)
     page_of = {p.indirect_reference.idnum: i for i, p in enumerate(reader.pages)}
     # Page 2 is the chapter page with the topic list; topics start pages 3 and 4.
-    targets = [page_of[a.get_object()["/Dest"][0].idnum] for a in reader.pages[1]["/Annots"]]
-    assert targets == [2, 3]
+    links = [(float(a.get_object()["/Rect"][1]), page_of[a.get_object()["/Dest"][0].idnum])
+             for a in reader.pages[1]["/Annots"]]
+    header = sorted(t for y, t in links if y > 780)
+    assert header == [0, 1]  # the PDF's first page, and the running lecture name to the lecture's first page
+    assert [t for y, t in links if y <= 780] == [2, 3]
+
+
+def test_running_lecture_name_links_to_lecture_first_page(tmp_path):
+    pypdf = __import__("pypdf")
+    long = "\n\n".join(f"- נקודה {i} עם טקסט שממלא את העמוד" for i in range(60))
+    sections = ["# Cover", "## A\n\n" + long, "## B\n\n" + long]
+    out = pdf_builder.build_pdf(sections, tmp_path / "out.pdf", chapter_titles=["L1", "L2"])
+    reader = pypdf.PdfReader(out)
+    page_of = {p.indirect_reference.idnum: i for i, p in enumerate(reader.pages)}
+    heads = {}
+    for i, page in enumerate(reader.pages):
+        for a in page.get("/Annots") or []:
+            a = a.get_object()
+            if float(a["/Rect"][1]) > 780 and float(a["/Rect"][0]) > 300:  # the lecture name, top right
+                heads[i] = (page_of[a["/Dest"][0].idnum], round(float(a["/Rect"][2])))
+    firsts = sorted({t for t, _ in heads.values()})
+    assert len(firsts) == 2 and len(heads) > 2  # each lecture spans pages, every page links to its start
+    assert all(t == max(f for f in firsts if f <= i) for i, (t, _) in heads.items())
+    assert len({right for _, right in heads.values()}) == 1  # same spot on every page, even mid-bullet
+
+
+def test_lecture_first_page_links_to_the_pdf_first_page(tmp_path):
+    pypdf = __import__("pypdf")
+    long = "\n\n".join(f"- נקודה {i} עם טקסט שממלא את העמוד" for i in range(60))
+    sections = ["# Cover", "## A\n\n" + long, "## B\n\n" + long]
+    out = pdf_builder.build_pdf(sections, tmp_path / "out.pdf", chapter_titles=["L1", "L2"])
+    reader = pypdf.PdfReader(out)
+    page_of = {p.indirect_reference.idnum: i for i, p in enumerate(reader.pages)}
+    home, lecture_starts = {}, set()
+    for i, page in enumerate(reader.pages):
+        for a in page.get("/Annots") or []:
+            a = a.get_object()
+            if float(a["/Rect"][1]) > 780:
+                target = page_of[a["/Dest"][0].idnum]
+                if float(a["/Rect"][2]) < 300:  # top left
+                    home[i] = target
+                else:  # the lecture name links to the lecture's first page
+                    lecture_starts.add(target)
+    assert len(lecture_starts) == 2 and len(reader.pages) > 5
+    assert home == {p: 0 for p in lecture_starts}  # only on each lecture's first page
 
 
 def test_inline_latex_becomes_plain_text():
@@ -124,6 +184,41 @@ def test_inline_latex_becomes_plain_text():
     assert plain(r"$P_{\mathrm{LM}}(W)$ עם $\lambda$") == "P_(LM)(W) עם λ"
     code = "'for', '$', '1' ... for $1 billion"
     assert plain(code) == code
+
+
+def test_inline_latex_term_is_typeset_as_math():
+    s = pdf_builder._split_inline_math
+    assert s(r"\log \sigma(f(n_i) \cdot f(u)):", bold=True) == ("", r"\log \sigma(f(n_i) \cdot f(u))", ":")
+    assert s(r"\sigma(z) = 1/(1 + e^{-z}).") == ("", r"\sigma(z) = 1/(1 + e^{-z})", ".")
+    assert s("n_i") == ("", "n_i", "")
+    assert s("f(u):", bold=True) == ("", "f(u)", ":")  # a bold symbol term with no LaTeX in it
+    assert s("f(u)") is None and s("AI:", bold=True) is None and s("1.5") is None
+    assert s(r"the loss \mathcal{L}") is None  # English words stay text
+    assert s("file_name.txt") is None and s("https://a.com/x_y") is None
+    assert pdf_builder._render_inline_math(r"\sum_{j=1}^{k}", 11.5)
+    assert pdf_builder._render_inline_math(r"\frac{", 11.5) is None
+
+
+def test_bold_term_is_bold_down_to_its_subscripts_and_underlined():
+    b = pdf_builder._bold_mathtext
+    # Each symbol on its own, so subscripts get bold too; "·" stays out to keep its spacing.
+    assert b(r"\sigma(f(n_i) \cdot f(u))") == (r"\boldsymbol{\sigma}\boldsymbol{(f(n}_\boldsymbol{i}\boldsymbol{)} "
+                                               r"\cdot \boldsymbol{f(u))}")
+    assert b(r"\log x") == r"\mathbf{log}\, \boldsymbol{x}"
+    assert b(r"\frac{1}{T} \sum_{t=1}^{T} x_t") == (r"\frac{\boldsymbol{1}}{\boldsymbol{T}} \sum_{\boldsymbol{t}"
+                                                    r"=\boldsymbol{1}}^{\boldsymbol{T}} \boldsymbol{x}_\boldsymbol{t}")
+    assert b(r"(-f(n))") == r"\boldsymbol{(-f(n))}"  # a sign keeps its place
+    body = r"\mathbb{E}_{n \sim P_n} [\log \sigma(-f(n) \cdot f(u))]"
+    plain = pdf_builder._render_inline_math(body, 11.5)
+    bold = pdf_builder._render_inline_math(body, 11.5, bold=True, underline=True)
+    heading = pdf_builder._render_inline_math(body, 11.5, bold=True)
+    assert bold[2] > plain[2] and bold[3] > plain[3]  # the underline hangs below the baseline
+    assert heading[2] == plain[2] and heading[1] > plain[1] * 0.98  # bold, no underline
+
+
+def test_build_pdf_typesets_formula_explanation_bullets(tmp_path):
+    md = "### 1. נושא\n@@F@@ \\sigma(z)\nכאשר:\n- **\\sigma(z)**: הסיגמואיד, \\sigma(z) = 1/(1 + e^{-z}).\n- **k**: מספר."
+    assert pdf_builder.build_pdf(["# שער", md], tmp_path / "out.pdf", chapter_titles=["פרק"]).exists()
 
 
 def test_latin_and_math_runs_are_drawn_left_to_right():

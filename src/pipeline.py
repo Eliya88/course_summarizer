@@ -243,7 +243,7 @@ def _summarize_part(client, course: CourseConfig, system_instruction: str, diges
     `transcript_words` > 0 means a lecture transcript is attached too; with
     no `part_paths` it is the only source. `covered_titles` are the topics of
     the unit's earlier parts, and `later_slides` the text of its later parts'
-    slides: a transcript part leaves both alone. `covered_terms` are the
+    slides: the part leaves both alone. `covered_terms` are the
     earlier parts' glossary terms. Returns ((number, title) topic rows,
     section bodies, glossary)."""
     chat = claude_client.Chat(client, course.model, system_instruction, SECTION_MAX_OUTPUT_TOKENS)
@@ -261,11 +261,12 @@ def _summarize_part(client, course: CourseConfig, system_instruction: str, diges
         agenda_prompt += prompts.SLIDE_AGENDA_RULE.format(max_topics=max(3, math.ceil(pages / SLIDES_PER_TOPIC)))
         if transcript_words:
             agenda_prompt += prompts.TRANSCRIPT_AGENDA_RULE
-            if covered_titles:
-                agenda_prompt += prompts.TRANSCRIPT_COVERED_RULE.format(
-                    covered="\n".join(f"- {t}" for t in covered_titles))
-            if later_slides:
-                agenda_prompt += prompts.TRANSCRIPT_LATER_RULE.format(later=later_slides)
+        covered_rule, later_rule = ((prompts.TRANSCRIPT_COVERED_RULE, prompts.TRANSCRIPT_LATER_RULE)
+                                    if transcript_words else (prompts.SLIDE_COVERED_RULE, prompts.SLIDE_LATER_RULE))
+        if covered_titles:
+            agenda_prompt += covered_rule.format(covered="\n".join(f"- {t}" for t in covered_titles))
+        if later_slides:
+            agenda_prompt += later_rule.format(later=later_slides)
     open_main = next((t for n, t in reversed(outline) if "." not in n), None)
     if open_main:
         agenda_prompt += prompts.OPEN_MAIN_RULE.format(title=open_main)
@@ -350,11 +351,11 @@ def process_unit(client, course: CourseConfig, unit: Unit, digest: str, use_cach
             names = [p.name for p in part + transcripts]
             log(f"  Part {k}/{len(parts)}: uploading {', '.join(names)} to Claude...")
             uploaded_files = [claude_client.pdf_document(p) for p in part]
-            later_slides = ""
-            if transcript_docs:
-                uploaded_files += transcript_docs
-                later_slides = "\n\n".join(
-                    pdf_utils.extract_text(p) for later in parts[k:] for p in later)[:LATER_SLIDES_MAX_CHARS]
+            uploaded_files += transcript_docs
+            # The digest holds the whole deck, so every part but the last is told
+            # where its slides end, or it takes the later slides' topics too.
+            later_slides = "\n\n".join(
+                pdf_utils.extract_text(p) for later in parts[k:] for p in later)[:LATER_SLIDES_MAX_CHARS]
             rows, bodies, glossary = _summarize_part(
                 client, course, system_instruction, digest, label, uploaded_files,
                 outline=outline, part_paths=part, transcript_words=transcript_words,

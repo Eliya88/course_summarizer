@@ -1,11 +1,14 @@
 """The Anthropic API key: ANTHROPIC_API_KEY (from the shell or .env) if set,
-else the one saved in the app, kept in Windows Credential Manager (via
-keyring), never in a file."""
+else the one saved in the app, kept in Windows Credential Manager or the
+macOS Keychain (via keyring), never in a file."""
 from __future__ import annotations
 
 import os
+import sys
 
 SERVICE, USERNAME = "Course Summarizer", "ANTHROPIC_API_KEY"
+# Where keyring keeps it, as the user knows it.
+STORE_NAME = "the macOS Keychain" if sys.platform == "darwin" else "Windows Credential Manager"
 
 
 def _keyring():

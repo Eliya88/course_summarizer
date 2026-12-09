@@ -35,6 +35,9 @@ def _powerpoint(deck: Path, pdf: Path) -> None:
         raise RuntimeError((proc.stderr or proc.stdout).strip()[-300:] or "PowerPoint didn't write the PDF")
 
 
+MAC_SOFFICE = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+
+
 # macOS: AppleScript. AppleScript mangles non-ASCII paths (a Hebrew folder name comes through as
 # MacRoman), so the deck is copied under an ASCII name into an ASCII-only work folder, converted
 # there, and the PDF moved out.
@@ -118,12 +121,13 @@ def soffice() -> Optional[str]:
     found = shutil.which("soffice")
     if found:
         return found
+    if sys.platform == "darwin":
+        return str(MAC_SOFFICE) if MAC_SOFFICE.exists() else None
     for root in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", "")):
         exe = Path(root, "LibreOffice", "program", "soffice.exe") if root else None
         if exe and exe.exists():
             return str(exe)
-    mac = Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
-    return str(mac) if mac.exists() else None
+    return None
 
 
 def _libreoffice(deck: Path, pdf: Path) -> None:
