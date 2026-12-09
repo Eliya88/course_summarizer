@@ -80,3 +80,40 @@ def test_menu_bar_status_line():
     win.pages["summarize"] = idle
     updates.has_update, updates.changes = True, [1, 2, 3]
     assert MenuBar.status_text(SimpleNamespace(win=win)) == "Update available: 3 new changes"
+
+
+def test_a_merged_branch_checkout_moves_onto_master(tmp_path, monkeypatch):
+    """The Mac app's clone was on a feature branch for a test build; once that branch is merged, the
+    next update moves it onto master instead of refusing."""
+    import subprocess
+    from src import build_info, paths, updater
+
+    def run(*args, cwd):
+        subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+    remote, clone = tmp_path / "remote.git", tmp_path / "clone"
+    run("init", "-q", "--bare", "-b", "master", str(remote), cwd=tmp_path)
+    run("clone", "-q", str(remote), str(clone), cwd=tmp_path)
+    for k, v in (("user.name", "t"), ("user.email", "t@t")):
+        run("config", k, v, cwd=clone)
+    (clone / "requirements.txt").write_text("")
+    run("add", ".", cwd=clone); run("commit", "-qm", "base", cwd=clone); run("push", "-q", "origin", "HEAD:master", cwd=clone)
+    run("checkout", "-qb", "feat/x", cwd=clone)
+    (clone / "f.txt").write_text("x")
+    run("add", ".", cwd=clone); run("commit", "-qm", "feature", cwd=clone)
+    run("push", "-q", "origin", "HEAD:master", cwd=clone)  # "merged"
+
+    monkeypatch.setattr(build_info, "REPO", clone)
+    monkeypatch.setattr(paths, "REPO", clone)
+    monkeypatch.setattr(updater, "_python", lambda exe: "/usr/bin/true")  # no real pip run
+    steps = []
+    updater.update_source(steps.append)
+    head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=clone, capture_output=True, text=True)
+    assert head.stdout.strip() == "master" and any("Moving from feat/x" in s for s in steps)
+
+    # A branch with work master doesn't have is never moved
+    run("checkout", "-qb", "feat/y", cwd=clone)
+    (clone / "g.txt").write_text("y")
+    run("add", ".", cwd=clone); run("commit", "-qm", "unmerged", cwd=clone)
+    with pytest.raises(RuntimeError, match="on branch feat/y"):
+        updater.update_source(steps.append)

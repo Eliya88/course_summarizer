@@ -235,7 +235,14 @@ def update_source(step: Callable[[str], None]) -> None:
 
     branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     if branch != BRANCH:
-        raise RuntimeError(f"This checkout is on branch {branch or '(none)'}. Switch to {BRANCH} to update it.")
+        # A branch whose work is all in master by now (e.g. the Mac app's clone after a test build
+        # from a feature branch that got merged) moves onto master; anything else is left alone.
+        check(git("fetch", "origin", BRANCH, timeout=300), "git fetch")
+        if git("merge-base", "--is-ancestor", "HEAD", f"origin/{BRANCH}").returncode:
+            raise RuntimeError(f"This checkout is on branch {branch or '(none)'}. Switch to {BRANCH} to update it.")
+        step(f"Moving from {branch} to {BRANCH}")
+        check(git("checkout", "-B", BRANCH, f"origin/{BRANCH}"), "git checkout")
+        check(git("branch", f"--set-upstream-to=origin/{BRANCH}"), "git branch")
     step("Pulling master from GitHub")
     check(git("pull", "--ff-only", "origin", BRANCH, timeout=300), "git pull")
     step("Updating the Python packages")
