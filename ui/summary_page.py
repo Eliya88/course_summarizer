@@ -19,6 +19,11 @@ from .state import AppState
 from .widgets import (Card, CourseCombo, PathField, RunPanel, Segmented, ToggleRow, button, field, info_badge,
                       label, row)
 
+# The models a summary can be written with (main.py --model), cheapest first; the first is the default.
+MODELS = [("Haiku 5.5", "claude-haiku-5-5", "Fast and cheap. The default."),
+          ("Sonnet 5.5", "claude-sonnet-5-5", "Better writing, about 20 times Haiku's price."),
+          ("Opus 5.5", "claude-opus-5-5", "The most thorough, about 40 times Haiku's price.")]
+
 OUTPUT_RE = re.compile(r"^(?:Copied to|Done\. Wrote): (.+\.pdf)\s*$")
 SKIPPED = "Skipped (not summarized yet): "
 
@@ -33,6 +38,8 @@ HELP = {
     "book": "A textbook PDF. Its chapters are found from the PDF's bookmarks.",
     "chapters": "The chapter numbers to summarize: one (4), a range (1-5) or a list (1,3,5).",
     "focus": "Optional: an assignment PDF. The summary goes deep on what the assignment needs.",
+    "model": "The Claude model that writes the summary. Each model's summaries are saved apart, so switching "
+             "makes every lecture again (and costs again); switching back finds the old ones.",
     "exercises": "Also summarize the exercise and tutorial units, not just the lectures.",
     "tests": "After each chapter, add a question from the course's past exams with a worked solution. "
              "Needs an Exams folder in the course.",
@@ -134,6 +141,12 @@ class SummaryPage(QWidget):
         lay.addWidget(source)
 
         options = Card("Options")
+        saved_model = settings.get("model") or MODELS[0][1]
+        self.model = Segmented([(name, mid) for name, mid, _ in MODELS],
+                               saved_model if saved_model in [m[1] for m in MODELS] else MODELS[0][1])
+        self.model_note = label("", "hint")
+        self.model.changed.connect(self._model_changed)
+        options.body.addLayout(field("Model", row(self.model, self.model_note, None, spacing=12), HELP["model"]))
         self.exercises = ToggleRow("Include exercises", HELP["exercises"])
         self.tests = ToggleRow("Add past-exam practice", HELP["tests"])
         self.keep = ToggleRow("Keep my highlights", HELP["keep"], True)
@@ -181,6 +194,7 @@ class SummaryPage(QWidget):
         self.timer.setInterval(150)
         self.timer.timeout.connect(self._tick)
         self._sync_mode(self.mode.value())
+        self._model_changed(self.model.value())
 
     # -- form ---------------------------------------------------------------------------------------------
     def _sync_mode(self, mode: str) -> None:
@@ -188,6 +202,10 @@ class SummaryPage(QWidget):
         self.book_panel.setVisible(mode == "book")
         self.combine_btn.setVisible(mode == "course")
         self.combine_info.setVisible(mode == "course")
+
+    def _model_changed(self, model: str) -> None:
+        settings.save(model=model)
+        self.model_note.setText(next(note for _, mid, note in MODELS if mid == model))
 
     def _toggle_advanced(self) -> None:
         self.advanced.setVisible(not self.advanced.isVisible())
@@ -241,6 +259,8 @@ class SummaryPage(QWidget):
                     self._error("The focus PDF doesn't exist.")
                     return None
                 args += ["--focus", self.focus.text()]
+        # Always given, Combine too: the model is part of each saved summary's key.
+        args += ["--model", self.model.value()]
         if self.instructions.text().strip():
             args += ["--instructions", self.instructions.text().strip()]
         if self.rebuild.text().strip() and not combine:
