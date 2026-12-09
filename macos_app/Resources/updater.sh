@@ -76,7 +76,7 @@ sleep 1
 sleep 1
 rm -rf "$APP.new"
 ditto "$new" "$APP.new" && rm -rf "$APP" && mv "$APP.new" "$APP"
-open "$APP"
+[ -z "$CS_UPDATE_APP" ] && open "$APP"
 EOF
   nohup /bin/zsh "$SUPPORT/install_update.sh" > "$SUPPORT/install_update.log" 2>&1 &
   echo "@@DONE@@"
