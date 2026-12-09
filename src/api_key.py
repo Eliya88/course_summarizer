@@ -11,9 +11,10 @@ SERVICE, USERNAME = "Course Summarizer", "ANTHROPIC_API_KEY"
 STORE_NAME = "the macOS Keychain" if sys.platform == "darwin" else "Windows Credential Manager"
 
 
-# On a Mac the key goes into the login Keychain through /usr/bin/security with -A (any app may read it
-# without asking). keyring would tie the item to the program that saved it, and every update of the
-# app looks like a new program to the Keychain: a password prompt after each update.
+# On a Mac the key goes into the login Keychain through /usr/bin/security, and is read back through it
+# too. The Keychain trusts the program that saved an item; with keyring that would be the app, and every
+# rebuild of the app looks like a new program to it: a password prompt each time. /usr/bin/security never
+# changes, so there's no prompt, and other apps still have to ask before they can read the key.
 MAC = sys.platform == "darwin"
 SECURITY = "/usr/bin/security"
 
@@ -57,7 +58,7 @@ def save(key: str) -> None:
             raise RuntimeError("That doesn't look like an Anthropic API key.")
         delete()
         # `security -i` reads the command from stdin, so the key never shows in the process list.
-        proc = _security("-i", stdin=f'add-generic-password -A -U -s "{SERVICE}" -a "{USERNAME}" -w "{key}"\n')
+        proc = _security("-i", stdin=f'add-generic-password -U -s "{SERVICE}" -a "{USERNAME}" -w "{key}"\n')
         if proc.returncode or stored() != key:
             raise RuntimeError(f"Couldn't save the key in the Keychain: {(proc.stderr or proc.stdout).strip()}")
         return

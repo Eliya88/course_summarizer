@@ -114,11 +114,13 @@ program it launched, so a script that starts a Python elsewhere would get no ico
 from the app's own clone of the repo in
 `~/Library/Application Support/CourseSummarizer/repo`, with a Python env next to it (`uv` if
 installed, else `python3 -m venv`). Settings, caches and the cost log live in `output/` there.
-Updates come from master: when something new is merged, the app pulls it and restarts as soon as
-no summary or transcription is running, then says what changed (Settings > Updates can switch that
-to asking first). The bundle itself doesn't change on an update, so macOS keeps treating it as the
-same app, and the API key is kept in the login Keychain in a way any version of the app can read
-without a password prompt. PowerPoint lectures are converted with Keynote, PowerPoint for Mac or
+Updates come from master: when something new is merged, the Mac app pulls it and restarts as soon
+as no summary or transcription is running, then says what changed (Settings > Updates can switch that
+to asking first; on Windows and in a source checkout it's the other way round: off unless turned on).
+The bundle itself doesn't change on an update, so macOS keeps treating it as the same app. The API key
+is kept in the login Keychain, saved and read through `/usr/bin/security`, so no version of the app
+gets a password prompt for it, while other apps still have to ask before reading it.
+PowerPoint lectures are converted with Keynote, PowerPoint for Mac or
 LibreOffice, whichever is installed.
 
 ## Run from source

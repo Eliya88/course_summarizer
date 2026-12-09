@@ -10,7 +10,7 @@ pytest.importorskip("PySide6")
 from src import api_key  # noqa: E402
 
 
-def test_mac_key_is_saved_readable_by_any_app_and_never_on_the_command_line(monkeypatch):
+def test_mac_key_is_saved_through_security_and_never_on_the_command_line(monkeypatch):
     calls = []
     saved = {}
 
@@ -25,7 +25,7 @@ def test_mac_key_is_saved_readable_by_any_app_and_never_on_the_command_line(monk
     monkeypatch.setattr(api_key, "_security", fake)
     api_key.save("sk-ant-api03-abc_DEF-123")
     add = next((a, s) for a, s in calls if a[0] == "-i")
-    assert "-A" in add[1] and "sk-ant-api03-abc_DEF-123" not in " ".join(add[0])  # in stdin, not argv
+    assert "-A" not in add[1].split() and "sk-ant-api03-abc_DEF-123" not in " ".join(add[0])  # in stdin, not argv
     assert api_key.stored() == "sk-ant-api03-abc_DEF-123"
     with pytest.raises(RuntimeError):
         api_key.save('sk-ant" ; rm -rf ~ ; "')  # nothing that could break out of the quoted value
@@ -45,6 +45,7 @@ def _updates(busy_reason):
 def test_an_available_update_installs_itself_only_when_nothing_runs(monkeypatch, tmp_path):
     from src import settings
     monkeypatch.setattr(settings, "SETTINGS", tmp_path / "app_settings.json")
+    monkeypatch.setenv("COURSE_SUMMARIZER_PYTHON", "python")  # the Mac app
     busy = ["A summary is running"]
     u = _updates(busy)
     applied = []
@@ -70,6 +71,20 @@ def test_automatic_updates_can_be_turned_off(monkeypatch, tmp_path):
     assert not applied
 
 
+def test_automatic_updates_are_on_by_default_only_in_the_mac_app(monkeypatch, tmp_path):
+    """On Windows (the installer) and in a source checkout the user picks when to update."""
+    from src import settings
+    monkeypatch.setattr(settings, "SETTINGS", tmp_path / "app_settings.json")
+    u = _updates([None])
+    monkeypatch.delenv("COURSE_SUMMARIZER_PYTHON", raising=False)
+    assert not u.automatic
+    monkeypatch.setenv("COURSE_SUMMARIZER_PYTHON", "python")
+    assert u.automatic
+    settings.save(auto_update=True)
+    monkeypatch.delenv("COURSE_SUMMARIZER_PYTHON")
+    assert u.automatic  # turned on in Settings: anywhere
+
+
 def test_menu_bar_status_line():
     from ui.menubar import MenuBar
     idle = SimpleNamespace(busy=lambda: False)
@@ -82,7 +97,7 @@ def test_menu_bar_status_line():
     assert MenuBar.status_text(SimpleNamespace(win=win)) == "Update available: 3 new changes"
 
 
-def test_a_merged_branch_checkout_moves_onto_master(tmp_path, monkeypatch):
+def test_a_merged_branch_checkout_moves_onto_master_only_in_the_mac_app(tmp_path, monkeypatch):
     """The Mac app's clone was on a feature branch for a test build; once that branch is merged, the
     next update moves it onto master instead of refusing."""
     import subprocess
@@ -105,8 +120,16 @@ def test_a_merged_branch_checkout_moves_onto_master(tmp_path, monkeypatch):
 
     monkeypatch.setattr(build_info, "REPO", clone)
     monkeypatch.setattr(paths, "REPO", clone)
-    monkeypatch.setattr(updater, "_python", lambda exe: "/usr/bin/true")  # no real pip run
+    # no real pip run (git goes through build_info, which has its own subprocess)
+    monkeypatch.setattr(updater, "subprocess", SimpleNamespace(
+        run=lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""), DEVNULL=subprocess.DEVNULL))
     steps = []
+    # A working checkout (not the Mac app's clone) is never switched, merged or not
+    monkeypatch.delenv("COURSE_SUMMARIZER_PYTHON", raising=False)
+    with pytest.raises(RuntimeError, match="on branch feat/x"):
+        updater.update_source(steps.append)
+
+    monkeypatch.setenv("COURSE_SUMMARIZER_PYTHON", "python")
     updater.update_source(steps.append)
     head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=clone, capture_output=True, text=True)
     assert head.stdout.strip() == "master" and any("Moving from feat/x" in s for s in steps)

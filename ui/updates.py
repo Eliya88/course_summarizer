@@ -83,8 +83,10 @@ class Updates(QObject):
 
     @property
     def automatic(self) -> bool:
-        """Install updates as soon as nothing is running (Settings > Updates); on by default."""
-        return bool(settings.get("auto_update", True))
+        """Install updates as soon as nothing is running (Settings > Updates). On by default only in the
+        Mac app; elsewhere (the Windows installer, a source checkout) the user picks when, unless they
+        turn this on."""
+        return bool(settings.get("auto_update", updater.mac_app_clone()))
 
     def _install_when_idle(self) -> None:
         if self.state != "available" or not self.automatic:

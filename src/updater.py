@@ -222,6 +222,13 @@ def ago(iso: str, now: Optional[float] = None) -> str:
     return "just now"
 
 
+def mac_app_clone() -> bool:
+    """True in the Mac app (Course Summarizer.app), whose launcher sets COURSE_SUMMARIZER_PYTHON: its
+    checkout is the app's own clone in Application Support, not someone's working copy."""
+    import os
+    return bool(os.environ.get("COURSE_SUMMARIZER_PYTHON"))
+
+
 def update_source(step: Callable[[str], None]) -> None:
     """A source checkout's "Update now": git pull --ff-only on master, then pip install -r requirements.txt.
     Raises with git's or pip's own words when a step fails; the checkout is left as git left it."""
@@ -235,8 +242,11 @@ def update_source(step: Callable[[str], None]) -> None:
 
     branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     if branch != BRANCH:
-        # A branch whose work is all in master by now (e.g. the Mac app's clone after a test build
-        # from a feature branch that got merged) moves onto master; anything else is left alone.
+        # The Mac app's own clone, on a branch whose work is all in master by now (a test build from a
+        # feature branch that got merged), moves onto master. A working checkout is never switched:
+        # a new branch with no commits yet is "in master" too.
+        if not mac_app_clone():
+            raise RuntimeError(f"This checkout is on branch {branch or '(none)'}. Switch to {BRANCH} to update it.")
         check(git("fetch", "origin", BRANCH, timeout=300), "git fetch")
         if git("merge-base", "--is-ancestor", "HEAD", f"origin/{BRANCH}").returncode:
             raise RuntimeError(f"This checkout is on branch {branch or '(none)'}. Switch to {BRANCH} to update it.")
