@@ -8,14 +8,15 @@ from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QScrollArea, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
-from src import __version__, settings
-from src.paths import resource
+from src import __version__, build_info, settings
+from src.paths import FROZEN, resource
 
 from . import theme
 from .settings_page import SettingsPage
 from .state import AppState
 from .summary_page import SummaryPage
 from .transcribe_page import TranscribePage
+from .updates import UpdateBanner, Updates, nav_badge, quit_app
 from .widgets import button, label
 
 NAV = [("summarize", "Summarize", ""), ("transcribe", "Transcribe", ""), ("settings", "Settings", "")]
@@ -30,6 +31,8 @@ class MainWindow(QMainWindow):
         self.state = AppState()
         self.state.notify = self.notify
         self.state.navigate.connect(self.go)
+        self.updates = Updates(busy=self._busy_reason, quit_app=lambda: quit_app(self))
+        self.state.updates = self.updates
 
         root = QWidget()
         outer = QHBoxLayout(root)
@@ -42,6 +45,14 @@ class MainWindow(QMainWindow):
         cl = QVBoxLayout(content)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(0)
+        # Over every page: master has something new (ui/updates.py).
+        banner_row = QHBoxLayout()
+        banner_row.setContentsMargins(36, 20, 36, 0)
+        self.update_banner = UpdateBanner(self.updates)
+        self.update_banner.setMaximumWidth(MAX_WIDTH - 72)
+        banner_row.addWidget(self.update_banner, 1)
+        banner_row.addStretch(0)
+        cl.addLayout(banner_row)
         self.stack = QStackedWidget()
         cl.addWidget(self.stack)
         outer.addWidget(content, 1)
@@ -88,10 +99,20 @@ class MainWindow(QMainWindow):
             self.nav[key] = b
             if key == "settings":
                 lay.addStretch(1)
+                # A small pill on Settings while an update waits; Settings holds the Updates card.
+                inside = QHBoxLayout(b)
+                inside.setContentsMargins(0, 0, 10, 0)
+                inside.addStretch(1)
+                self.badge = nav_badge()
+                self.badge.hide()
+                inside.addWidget(self.badge)
+                self.updates.changed.connect(lambda: self.badge.setVisible(self.updates.has_update))
             lay.addWidget(b)
         self._paint_nav()
         theme.notifier.changed.connect(self._paint_nav)
         version = QLabel(f"Version {__version__}")
+        if FROZEN and build_info.commit():
+            version.setText(f"Version {__version__}  ·  {build_info.commit()[:7]}")
         version.setObjectName("Version")
         lay.addSpacing(8)
         lay.addWidget(version)
@@ -163,6 +184,14 @@ class MainWindow(QMainWindow):
         self.nav[name].setChecked(True)
         self._paint_nav()
         settings.save(page=name)
+
+    def _busy_reason(self) -> str | None:
+        """Why an update (which restarts the app) can't run now, or None."""
+        if self.pages["summarize"].busy():
+            return "You can update once the summary is done."
+        if self.pages["transcribe"].busy():
+            return "You can update once the transcription is done."
+        return None
 
     def _run_current(self) -> None:
         page = self.pages[list(self.pages)[self.stack.currentIndex()]]

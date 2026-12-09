@@ -7,12 +7,13 @@ from dataclasses import fields
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
-from src import __version__, api_key, settings, updater
-from src.paths import FROZEN, data_dir
+from src import api_key, settings, updater
+from src.paths import data_dir
 from src.transcribe import CONNECTION, JOBS, Cluster, check_cluster, missing_tools, set_up_cluster
 
 from . import theme
 from .state import AppState, in_thread
+from .updates import Updates, UpdatesCard
 from .widgets import Banner, Card, PathField, Segmented, button, field, label, row
 
 REPO_URL = updater.REPO_URL
@@ -108,24 +109,15 @@ class SettingsPage(QWidget):
         cluster.body.addWidget(self.c_banner)
         lay.addWidget(cluster)
 
-        # About
+        # Updates and About
+        updates = getattr(state, "updates", None) or Updates(auto=False)
+        lay.addWidget(UpdatesCard(updates))
         about = Card("About")
-        about.body.addWidget(label(f"Course Summarizer {__version__}", "big"))
-        self.update_btn = button("Check for updates", on_click=self._check_updates)
-        self.install_btn = button("Install update", "primary", self._install_update)
-        self.install_btn.hide()
-        self.release: updater.Release | None = None
-        about.body.addLayout(row(self.update_btn, self.install_btn,
-                                 button("Open data folder", on_click=lambda: os.startfile(data_dir())),
+        about.body.addLayout(row(button("Open data folder", on_click=lambda: os.startfile(data_dir())),
                                  button("Project page", "link", lambda: os.startfile(REPO_URL)), None))
-        self.update_result = label(wrap=True)
-        self.update_result.setOpenExternalLinks(True)
-        about.body.addWidget(self.update_result)
         lay.addWidget(about)
         lay.addStretch(1)
 
-        self.download_status = _Status()
-        self.download_status.text.connect(self.update_result.setText)
         self.setup_status = _Status()
         self.setup_status.text.connect(lambda t: self.c_banner.show_message("info", t))
         state.key_changed.connect(self._key_state)
@@ -248,69 +240,6 @@ class SettingsPage(QWidget):
         self.c_banner.show_message("info", "Connecting…")
         in_thread(lambda: set_up_cluster(cluster, self.setup_status.text.emit, lambda: self.closing),
                   lambda r: self._report(r, save=True))
-
-    # -- about --------------------------------------------------------------------------------------------
-    def _check_updates(self) -> None:
-        self.update_btn.setEnabled(False)
-        self.install_btn.hide()
-        self.update_result.setText("Checking…")
-
-        def done(result) -> None:
-            self.update_btn.setEnabled(True)
-            if not isinstance(result, updater.Release):
-                self.update_result.setText("Couldn't check: no release found, or no internet connection.")
-            elif updater.version_tuple(result.tag) > updater.version_tuple(__version__):
-                self.release = result
-                # Run from source, there's no installed app to replace: only the link.
-                if FROZEN and result.installer_url:
-                    self.install_btn.show()
-                    self.update_result.setText(f'Version {result.version} is out. '
-                                               f'<a href="{result.page}">What\'s new</a>.')
-                else:
-                    self.update_result.setText(f'Version {result.version} is out. '
-                                               f'<a href="{result.page}">Download it</a>.')
-            else:
-                self.update_result.setText("You have the latest version.")
-
-        in_thread(updater.latest_release, done)
-
-    def _install_update(self) -> None:
-        release, win = self.release, self.window()
-        if release is None:
-            return
-        if any(p.busy() for p in getattr(win, "pages", {}).values()):
-            QMessageBox.information(self, "Install update", "A run is in progress. Install the update when it's done.")
-            return
-        # The button itself is the go-ahead: no second "are you sure".
-        self.update_btn.setEnabled(False)
-        self.install_btn.setEnabled(False)
-        last = [-1]
-
-        def progress(done: int, total: int) -> None:
-            pct = done * 100 // total if total else -1
-            if pct != last[0]:
-                last[0] = pct
-                self.download_status.text.emit(f"Downloading… {pct}% of {total / 1e6:.0f} MB" if total
-                                               else f"Downloading… {done / 1e6:.0f} MB")
-
-        def done(result) -> None:
-            self.update_btn.setEnabled(True)
-            self.install_btn.setEnabled(True)
-            if isinstance(result, Exception):
-                self.update_result.setText(f'Couldn\'t download the update: {result} '
-                                           f'<a href="{release.page}">Download it yourself</a>.')
-                return
-            try:
-                updater.run_installer(result)
-            except OSError as e:
-                self.update_result.setText(f"Couldn't start the installer: {e}")
-                return
-            self.update_result.setText("Installing… the app will close and open again.")
-            # If the window won't close (a run started meanwhile), the installer closes it itself.
-            if win.close():
-                QApplication.quit()
-
-        in_thread(lambda: updater.download_installer(release, progress, lambda: self.closing), done)
 
     def busy(self) -> bool:
         return False

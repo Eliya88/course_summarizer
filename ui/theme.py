@@ -57,6 +57,8 @@ QLabel[role="hint"] { color: $muted; font-size: 9pt; }
 QLabel[role="big"] { font-size: 13pt; font-weight: 600; }
 QLabel[role="info"] { color: $accent; border: 1.5px solid $accent; border-radius: 8px; font-size: 7.5pt;
                       font-weight: 700; padding: 0; background: transparent; }
+QLabel[role="badge"] { background: $accent; color: $on_accent; border-radius: 8px; padding: 1px 7px;
+                       font-size: 7.5pt; font-weight: 700; }
 QLabel[role="info"]:hover { color: $on_accent; background: $accent; }
 QLabel[tone="success"] { color: $success; }
 QLabel[tone="danger"] { color: $danger; }
