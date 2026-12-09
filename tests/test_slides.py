@@ -22,6 +22,7 @@ def fake_converter(monkeypatch):
         pdf.write_bytes(b"%PDF-1.4")
 
     monkeypatch.setattr(slides, "_powerpoint", convert)
+    monkeypatch.setattr(slides, "_libreoffice", convert)  # a Mac has only this one
     return made
 
 
@@ -41,6 +42,8 @@ def test_to_pdf_converts_once_and_reuses(tmp_path, fake_converter):
 
 
 def test_to_pdf_falls_back_to_libreoffice(tmp_path, monkeypatch):
+    monkeypatch.setattr(slides.sys, "platform", "win32")
+
     def fail(deck, pdf):
         raise RuntimeError("no PowerPoint")
 
@@ -52,6 +55,8 @@ def test_to_pdf_falls_back_to_libreoffice(tmp_path, monkeypatch):
 
 
 def test_to_pdf_with_no_converter_says_what_to_do(tmp_path, monkeypatch):
+    monkeypatch.setattr(slides.sys, "platform", "win32")
+
     def fail(deck, pdf):
         raise RuntimeError("missing")
 
@@ -62,6 +67,34 @@ def test_to_pdf_with_no_converter_says_what_to_do(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="install PowerPoint or LibreOffice"):
         slides.to_pdf(deck, tmp_path / "out")
     assert not list((tmp_path / "out").glob("*.pdf"))
+
+
+def test_a_mac_converts_with_libreoffice_only(tmp_path, monkeypatch):
+    monkeypatch.setattr(slides.sys, "platform", "darwin")
+
+    def no_powerpoint(deck, pdf):
+        raise AssertionError("PowerPoint's COM is Windows-only")
+
+    def fail(deck, pdf):
+        raise RuntimeError("missing")
+
+    monkeypatch.setattr(slides, "_powerpoint", no_powerpoint)
+    monkeypatch.setattr(slides, "_libreoffice", fail)
+    deck = tmp_path / "L1.pptx"
+    deck.write_bytes(b"x")
+    with pytest.raises(RuntimeError, match="install LibreOffice, or save it as PDF"):
+        slides.to_pdf(deck, tmp_path / "out")
+
+
+def test_soffice_is_found_inside_the_mac_app(tmp_path, monkeypatch):
+    app_soffice = tmp_path / "LibreOffice.app" / "Contents" / "MacOS" / "soffice"
+    monkeypatch.setattr(slides.sys, "platform", "darwin")
+    monkeypatch.setattr(slides.shutil, "which", lambda name: None)
+    monkeypatch.setattr(slides, "MAC_SOFFICE", app_soffice)
+    assert slides.soffice() is None
+    app_soffice.parent.mkdir(parents=True)
+    app_soffice.write_bytes(b"")
+    assert slides.soffice() == str(app_soffice)
 
 
 def test_course_with_a_deck(tmp_path, monkeypatch, fake_converter):
