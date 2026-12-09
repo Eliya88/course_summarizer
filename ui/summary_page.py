@@ -60,6 +60,33 @@ HELP = {
 }
 
 
+BILLING_URL = "https://console.anthropic.com/settings/billing"
+
+# What a failed run's output says, and what to tell the user instead: (words in the output, message, fix).
+# The fix is "settings" (Settings page), "billing" (Anthropic's billing page) or None.
+FRIENDLY = [
+    (("credit balance",), "Your Anthropic account is out of credit. Add credit, then run again "
+                          "(summarized chapters are kept, so it picks up where it stopped).", "billing"),
+    (("invalid x-api-key", "authentication_error", "authenticationerror", "error code: 401"),
+     "Claude didn't accept your API key. Check it in Settings.", "settings"),
+    (("rate limit", "rate_limit_error", "error code: 429"),
+     "Claude is getting too many requests right now. Wait a few minutes and run again.", None),
+    (("is it open in a pdf reader",), "The summary PDF is open in another program. Close it and run again "
+                                      "(it's quick: the chapters are saved).", None),
+    (("has no such lecture",), "No lectures in the range you chose. Pick lectures from the list, or clear "
+                               "the Lectures box for all of them.", None),
+]
+
+
+def friendly_error(lines: list[str]) -> tuple[str, str | None] | None:
+    """A plain message (and its fix) for a failed run's output, or None when it's not one we know."""
+    text = "".join(lines[-40:]).lower()
+    for words, message, fix in FRIENDLY:
+        if any(w in text for w in words):
+            return message, fix
+    return None
+
+
 def log_path() -> Path:
     return data_dir() / "last_run.log"
 
@@ -442,9 +469,19 @@ class SummaryPage(QWidget):
             self.panel.set_progress(None, "Failed", "failed")
             self.panel.set_status("Failed", "danger")
             tail = "".join(self.output[-8:]).strip() or f"Exit code {code}"
-            self._error(f"The run failed:\n{tail}", [("Show full log", lambda: open_path(log_path())),
-                                                     ("Copy", lambda: QApplication.clipboard().setText(tail))])
-            self.state.notify("Summary failed", tail.splitlines()[-1][:120])
+            actions = [("Show full log", lambda: open_path(log_path())),
+                       ("Copy", lambda: QApplication.clipboard().setText(tail))]
+            if known := friendly_error(self.output):
+                message, fix = known
+                if fix == "settings":
+                    actions.insert(0, ("Open Settings", lambda: self.state.navigate.emit("settings")))
+                elif fix == "billing":
+                    actions.insert(0, ("Add credit", lambda: open_path(BILLING_URL)))
+                self._error(message, actions)
+                self.state.notify("Summary failed", message[:120])
+            else:
+                self._error(f"The run failed:\n{tail}", actions)
+                self.state.notify("Summary failed", tail.splitlines()[-1][:120])
 
     def _open(self) -> None:
         if self.pdf_path and Path(self.pdf_path).exists():
