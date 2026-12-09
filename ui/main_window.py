@@ -12,6 +12,7 @@ from src import __version__, build_info, settings
 from src.paths import FROZEN, resource
 
 from . import theme
+from .costs_page import CostsPage
 from .settings_page import SettingsPage
 from .state import AppState
 from .summary_page import SummaryPage
@@ -19,7 +20,7 @@ from .transcribe_page import TranscribePage
 from .updates import UpdateBanner, Updates, nav_badge, quit_app
 from .widgets import button, label
 
-NAV = [("summarize", "Summarize", ""), ("transcribe", "Transcribe", ""), ("settings", "Settings", "")]
+NAV = [("summarize", "Summarize", ""), ("transcribe", "Transcribe", ""), ("costs", "Costs", ""), ("settings", "Settings", "")]
 MAX_WIDTH = 900
 
 
@@ -58,7 +59,8 @@ class MainWindow(QMainWindow):
         outer.addWidget(content, 1)
         self.setCentralWidget(root)
 
-        self.pages = {p.name: p for p in (SummaryPage(self.state), TranscribePage(self.state), SettingsPage(self.state))}
+        self.pages = {p.name: p for p in (SummaryPage(self.state), TranscribePage(self.state), CostsPage(self.state),
+                                                 SettingsPage(self.state))}
         for page in self.pages.values():
             self.stack.addWidget(self._frame(page))
 
@@ -137,7 +139,7 @@ class MainWindow(QMainWindow):
         titles.addWidget(label(page.title, "h1"))
         titles.addWidget(label(page.subtitle, "sub", wrap=True))
         header.addLayout(titles, 1)
-        if page.name != "settings":
+        if page.name not in ("settings", "costs"):
             header.addWidget(self._folder_chip(), 0, Qt.AlignTop)
         lay.addLayout(header)
         lay.addWidget(page)
