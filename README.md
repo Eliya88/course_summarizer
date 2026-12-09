@@ -29,6 +29,23 @@ The installed app also has a command-line twin, `course-summarizer-cli.exe` in i
 folder (`%LOCALAPPDATA%\Programs\Course Summarizer`), which takes the same arguments as
 `python main.py` below.
 
+## Project layout and working together
+
+One branch, `master`, holds everything, so a change to the engine reaches both apps at once:
+
+| Folder | What it is | Who mainly works on it |
+|---|---|---|
+| `src/`, `main.py`, `transcribe_cli.py`, `cluster/` | The engine: summaries, transcription, costs. Shared by both apps. | both |
+| `ui/`, `app.py`, `packaging/` | The Qt desktop app (Windows installer, and a Mac `.dmg` of the same app) | Eliya |
+| `macos_app/` | The native macOS menu bar app (SwiftUI) | Omer |
+
+To change something: make a branch from `master` (`feat/...` or `fix/...`), push it, and open a pull
+request into `master` for the other one to look at. Before merging, run the tests (`pytest`; the
+Qt widget tests need PySide6). A change in `src/` must keep working for both apps: the Qt app reads
+main.py's output in `ui/summary_page.py` and `src/progress.py`, the Mac app in
+`macos_app/Sources/AppModel.swift`, so a new or renamed progress line needs both updated. Lines that
+start with `@@` are machine-readable markers for the Mac app.
+
 ## Install (Mac)
 
 For Macs with Apple Silicon (M1 or later), macOS 12 or newer.
