@@ -8,6 +8,8 @@ from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
+from .i18n import t, tx
+
 
 def cap_icon() -> QIcon:
     """A graduation cap, drawn as a template image so macOS tints it like the other menu bar icons.
@@ -46,7 +48,8 @@ def cap_icon() -> QIcon:
 
 
 class MenuBar(QObject):
-    PAGES = (("summarize", "Summarize…"), ("transcribe", "Transcribe…"), ("costs", "Costs"), ("settings", "Settings…"))
+    PAGES = (("summarize", t("Summarize…")), ("transcribe", t("Transcribe…")), ("costs", t("Costs")),
+             ("settings", t("Settings…")))
 
     def __init__(self, window) -> None:
         super().__init__(window)
@@ -56,16 +59,16 @@ class MenuBar(QObject):
         self.tray = QSystemTrayIcon(cap_icon(), window)
         self.tray.setToolTip("Course Summarizer")
         menu = QMenu()
-        self.status = menu.addAction("Ready")
+        self.status = menu.addAction(t("Ready"))
         self.status.setEnabled(False)
-        self.update_action = menu.addAction("Install the update now", self._install_update)
+        self.update_action = menu.addAction(t("Install the update now"), self._install_update)
         self.update_action.setVisible(False)
         menu.addSeparator()
-        menu.addAction("Open Course Summarizer", lambda: window.show_page(None))
+        menu.addAction(t("Open Course Summarizer"), lambda: window.show_page(None))
         for key, title in self.PAGES:
             menu.addAction(title, lambda k=key: window.show_page(k))
         menu.addSeparator()
-        quit_action = QAction("Quit Course Summarizer", menu)
+        quit_action = QAction(t("Quit Course Summarizer"), menu)
         quit_action.triggered.connect(window.quit_from_menu)
         menu.addAction(quit_action)
         self.menu = menu
@@ -87,18 +90,18 @@ class MenuBar(QObject):
         pages, updates = self.win.pages, self.win.updates
         summary = pages.get("summarize")
         if updates.state == "updating":
-            return f"Updating: {updates.step}"
+            return t("Updating: {step}", step=tx(updates.step))
         if summary is not None and summary.busy():
             tracker = getattr(summary, "tracker", None)
             pct = int(tracker.value() * 100) if tracker else 0
-            what = f"  ·  {tracker.label}" if tracker and tracker.label else ""
-            return f"Summarizing {pct}%{what}"
+            what = f"  ·  {tx(tracker.label)}" if tracker and tracker.label else ""
+            return t("Summarizing {pct}%", pct=pct) + what
         transcribe = pages.get("transcribe")
         if transcribe is not None and transcribe.busy():
-            return "Transcribing on the cluster…"
+            return t("Transcribing on the cluster…")
         if updates.has_update:
-            return f"Update available: {len(updates.changes)} new changes"
-        return "Ready"
+            return t("Update available: {n} new changes", n=len(updates.changes))
+        return t("Ready")
 
     def refresh(self) -> None:
         text = self.status_text()

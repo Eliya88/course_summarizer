@@ -12,6 +12,7 @@ from src import __version__, build_info, settings
 from src.paths import FROZEN, is_mac, resource
 
 from . import theme
+from .i18n import hebrew, t
 from .costs_page import CostsPage
 from .settings_page import SettingsPage
 from .state import AppState
@@ -20,7 +21,7 @@ from .transcribe_page import TranscribePage
 from .updates import UpdateBanner, Updates, nav_badge, quit_app
 from .widgets import button, label
 
-NAV = [("summarize", "Summarize", ""), ("transcribe", "Transcribe", ""), ("costs", "Costs", ""), ("settings", "Settings", "")]
+NAV = [("summarize", t("Summarize"), ""), ("transcribe", t("Transcribe"), ""), ("costs", t("Costs"), ""), ("settings", t("Settings"), "")]
 MAX_WIDTH = 900
 
 
@@ -34,6 +35,8 @@ class MainWindow(QMainWindow):
         self.state.navigate.connect(self.go)
         self.updates = Updates(busy=self._busy_reason, quit_app=lambda: quit_app(self))
         self.state.updates = self.updates
+        self.state.busy = self._busy_reason  # Settings asks before restarting in another language
+        self.state.quit_app = lambda: quit_app(self)
 
         root = QWidget()
         outer = QHBoxLayout(root)
@@ -76,7 +79,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._run_current)
         if changed := settings.get("updated_with"):  # an automatic update just restarted the app
             settings.save(updated_with=None)
-            QTimer.singleShot(1500, lambda: self.notify("Course Summarizer was updated", "  ·  ".join(changed[:3])))
+            QTimer.singleShot(1500, lambda: self.notify(t("Course Summarizer was updated"), "  ·  ".join(changed[:3])))
         self._restore()
         self.go(settings.get("page", "summarize"))
 
@@ -114,7 +117,7 @@ class MainWindow(QMainWindow):
                 lay.addStretch(1)
                 # A small pill on Settings while an update waits; Settings holds the Updates card.
                 inside = QHBoxLayout(b)
-                inside.setContentsMargins(0, 0, 10, 0)
+                inside.setContentsMargins(10, 0, 10, 0)
                 inside.addStretch(1)
                 self.badge = nav_badge()
                 self.badge.hide()
@@ -123,9 +126,9 @@ class MainWindow(QMainWindow):
             lay.addWidget(b)
         self._paint_nav()
         theme.notifier.changed.connect(self._paint_nav)
-        version = QLabel(f"Version {__version__}")
+        version = QLabel(t("Version {version}", version=__version__))
         if FROZEN and build_info.commit():
-            version.setText(f"Version {__version__}  ·  {build_info.commit()[:7]}")
+            version.setText(t("Version {version}", version=__version__) + f"  ·  {build_info.commit()[:7]}")
         version.setObjectName("Version")
         lay.addSpacing(8)
         lay.addWidget(version)
@@ -176,11 +179,11 @@ class MainWindow(QMainWindow):
         text = label("", tone="muted")
         text.setMaximumWidth(260)
         lay.addWidget(text)
-        lay.addWidget(button("Change", "link", lambda: self.state.choose_base(self)))
+        lay.addWidget(button(t("Change"), "link", lambda: self.state.choose_base(self)))
 
         def refresh(*_) -> None:
             path = self.state.base
-            text.setText(text.fontMetrics().elidedText(path or "No courses folder", Qt.ElideMiddle, 260))
+            text.setText(text.fontMetrics().elidedText(path or t("No courses folder"), Qt.ElideMiddle, 260))
             text.setToolTip(path)
             icon.setPixmap(theme.glyph("", theme.T["muted"], 16).pixmap(16, 16))
 
@@ -217,9 +220,9 @@ class MainWindow(QMainWindow):
     def _busy_reason(self) -> str | None:
         """Why an update (which restarts the app) can't run now, or None."""
         if self.pages["summarize"].busy():
-            return "You can update once the summary is done."
+            return t("You can update once the summary is done.")
         if self.pages["transcribe"].busy():
-            return "You can update once the transcription is done."
+            return t("You can update once the transcription is done.")
         return None
 
     def _run_current(self) -> None:
@@ -257,7 +260,7 @@ class MainWindow(QMainWindow):
             macos.show_in_dock(False)
             return
         if any(p.busy() for p in self.pages.values()) and QMessageBox.question(
-                self, "Course Summarizer", "A run is in progress. Stop it and quit?") != QMessageBox.Yes:
+                self, "Course Summarizer", t("A run is in progress. Stop it and quit?")) != QMessageBox.Yes:
             event.ignore()
             self.quitting = False
             return
@@ -285,6 +288,8 @@ def launch() -> None:
     app.setOrganizationName("Course Summarizer")
     app.setStyle("Fusion")
     app.setFont(theme.ui_font())
+    if hebrew():  # Settings > Language: the whole window mirrors, the sidebar on the right
+        app.setLayoutDirection(Qt.RightToLeft)
     app.setWindowIcon(window_icon())
     theme.apply(app, settings.get("theme", "system"))
     app.styleHints().colorSchemeChanged.connect(lambda _: theme.apply(app, settings.get("theme", "system")))

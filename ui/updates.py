@@ -13,6 +13,7 @@ from src import __version__, build_info, updater
 from src import settings
 from src.paths import FROZEN
 
+from .i18n import t, tx
 from .state import in_thread
 from .widgets import Card, ToggleRow, button, label, row
 
@@ -73,7 +74,7 @@ class Updates(QObject):
         self.last_checked = time.time()
         if isinstance(result, Exception):
             # Offline or GitHub unreachable: say so quietly in Settings, try again later. Keep what was found.
-            self.error = "Couldn't check for updates (no connection to GitHub?)."
+            self.error = t("Couldn't check for updates (no connection to GitHub?).")
             self._set("offline")
             return
         self.result = result
@@ -102,7 +103,7 @@ class Updates(QObject):
         if self.state not in ("available", "failed") or not self.result or self.busy():
             return
         self.error = ""
-        self.step = "Starting…"
+        self.step = t("Starting…")
         self._set("updating")
         if FROZEN:
             release, last = self.result.release, [-1]
@@ -111,15 +112,15 @@ class Updates(QObject):
                 pct = done * 100 // total if total else -1
                 if pct != last[0]:
                     last[0] = pct
-                    self._step.emit(f"Downloading the new version… {pct}% of {total / 1e6:.0f} MB" if total
-                                    else f"Downloading the new version… {done / 1e6:.0f} MB")
+                    self._step.emit(t("Downloading the new version… {pct}% of {mb} MB", pct=pct, mb=f"{total / 1e6:.0f}")
+                                    if total else t("Downloading the new version… {mb} MB", mb=f"{done / 1e6:.0f}"))
 
             in_thread(lambda: updater.download_installer(release, progress), self._downloaded)
         else:
             in_thread(lambda: updater.update_source(self._step.emit), self._pulled)
 
     def _fail(self, error) -> None:
-        self.error = f"The update failed; the app is as it was. {error}"
+        self.error = t("The update failed; the app is as it was.") + f" {error}"
         self._set("failed")
 
     def _downloaded(self, result) -> None:
@@ -129,9 +130,9 @@ class Updates(QObject):
         try:
             updater.run_installer(result)
         except OSError as e:
-            self._fail(f"Couldn't start the installer: {e}")
+            self._fail(t("Couldn't start the installer: {error}", error=e))
             return
-        self._set_step("Installing… the app will close and open again.")
+        self._set_step(t("Installing… the app will close and open again."))
         # If the window won't close (a run started meanwhile), the installer closes it itself.
         self.quit_app()
 
@@ -139,12 +140,12 @@ class Updates(QObject):
         if isinstance(result, Exception):
             self._fail(result)
             return
-        self._set_step("Restarting…")
+        self._set_step(t("Restarting…"))
         try:
             updater.restart_from_source(hidden=not any(w.isVisible() for w in QApplication.topLevelWidgets()
                                                        if w.isWindow() and w.windowTitle()))
         except OSError as e:
-            self._fail(f"Updated, but couldn't restart: {e}. Start the app again yourself.")
+            self._fail(t("Updated, but couldn't restart: {error}. Start the app again yourself.", error=e))
             return
         self.quit_app()
 
@@ -162,13 +163,13 @@ class UpdateBanner(Card):
         super().__init__()
         self.updates = updates
         self.title = label("", "big")
-        self.toggle = button("What's new", "link", self._toggle_list)
+        self.toggle = button(t("What's new"), "link", self._toggle_list)
         self.body.addLayout(row(self.title, None, self.toggle))
         self.list = label("", wrap=True)
         self.list.setTextFormat(Qt.RichText)
         self.list.hide()
         self.body.addWidget(self.list)
-        self.update_btn = button("Update now", "primary", updates.apply)
+        self.update_btn = button(t("Update now"), "primary", updates.apply)
         self.hint = label("", tone="muted", wrap=True)
         self.body.addLayout(row(self.update_btn, self.hint, None))
         self.error = label("", tone="danger", wrap=True)
@@ -188,8 +189,8 @@ class UpdateBanner(Card):
         why = self.updates.busy()
         self.update_btn.setEnabled(self.updates.state != "updating" and not why)
         if self.updates.state != "updating":
-            self.hint.setText(why or ("Takes about a minute; the app closes and opens again." if FROZEN else
-                                      "Pulls master with git, updates the Python packages and restarts the app."))
+            self.hint.setText(why or (t("Takes about a minute; the app closes and opens again.") if FROZEN else
+                                      t("Pulls master with git, updates the Python packages and restarts the app.")))
 
     def refresh(self) -> None:
         u = self.updates
@@ -199,12 +200,13 @@ class UpdateBanner(Card):
         if not show:
             return
         n = len(u.changes)
-        self.title.setText(f"Updating: {u.step}" if u.state == "updating" else
-                           f"Update available: {n} new change{'s' if n != 1 else ''}")
+        self.title.setText(t("Updating: {step}", step=tx(u.step)) if u.state == "updating" else
+                           t("Update available: 1 new change") if n == 1 else
+                           t("Update available: {n} new changes", n=n))
         self.list.setText(_changes_html(u.changes))
         self.toggle.setVisible(bool(u.changes))
         self.update_btn.setVisible(u.state != "updating")
-        self.update_btn.setText("Try again" if u.state == "failed" else "Update now")
+        self.update_btn.setText(t("Try again") if u.state == "failed" else t("Update now"))
         self.hint.setVisible(u.state != "updating")
         self.error.setText(u.error if u.state == "failed" else "")
         self.error.setVisible(u.state == "failed")
@@ -215,19 +217,19 @@ class UpdatesCard(Card):
     """The Updates part of Settings: which build this is, and a manual check."""
 
     def __init__(self, updates: Updates) -> None:
-        super().__init__("Updates", "The app updates from master on GitHub: whatever Eliya or Omer merged there, "
-                                    "once GitHub has built it." + ("" if FROZEN else
-                                    " Run from source, an update pulls master with git."))
+        super().__init__(t("Updates"), t("The app updates from master on GitHub: whatever Eliya or Omer merged "
+                                         "there, once GitHub has built it.") + ("" if FROZEN else
+                                         " " + t("Run from source, an update pulls master with git.")))
         self.updates = updates
         self.version = label("", "big")
         self.body.addWidget(self.version)
-        self.check_btn = button("Check now", on_click=updates.check)
+        self.check_btn = button(t("Check now"), on_click=updates.check)
         self.status = label("", wrap=True)
         self.when = label("", tone="muted")
         self.body.addLayout(row(self.check_btn, self.status, None, self.when))
-        self.auto = ToggleRow("Install updates automatically",
-                              "When something new is merged into master, the app installs it by itself as soon as "
-                              "no summary or transcription is running, and tells you what changed.",
+        self.auto = ToggleRow(t("Install updates automatically"),
+                              t("When something new is merged into master, the app installs it by itself as soon "
+                                "as no summary or transcription is running, and tells you what changed."),
                               updates.automatic)
         self.auto.toggle.toggled.connect(lambda on: (settings.save(auto_update=on), on and updates.check()))
         self.body.addWidget(self.auto)
@@ -236,34 +238,35 @@ class UpdatesCard(Card):
         self.refresh()
 
     def _show_version(self, text) -> None:
-        self.version.setText(f"Course Summarizer {__version__}  ·  build {text if isinstance(text, str) else 'unknown'}")
+        self.version.setText(f"Course Summarizer {__version__}  ·  " + t("build {build}", build=text if isinstance(text, str)
+                                                                          else t("unknown")))
 
     def refresh(self) -> None:
         u = self.updates
         self.check_btn.setEnabled(u.state not in ("checking", "updating"))
         text, tone = {
             "idle": ("", "muted"),
-            "checking": ("Checking…", "muted"),
-            "uptodate": ("✓ Up to date", "success"),
-            "available": (f"Update available: {len(u.changes)} new changes (see the top of the page)", "accent"),
-            "local": ("Local build: it isn't on master's line on GitHub (it's newer, or from a branch), "
-                      "so there's nothing to update to.", "muted"),
-            "nobuild": ("No new build to install yet. GitHub builds each change to master in about 15 minutes.",
+            "checking": (t("Checking…"), "muted"),
+            "uptodate": (t("✓ Up to date"), "success"),
+            "available": (t("Update available: {n} new changes (see the top of the page)", n=len(u.changes)), "accent"),
+            "local": (t("Local build: it isn't on master's line on GitHub (it's newer, or from a branch), "
+                        "so there's nothing to update to."), "muted"),
+            "nobuild": (t("No new build to install yet. GitHub builds each change to master in about 15 minutes."),
                         "muted"),
             "offline": (u.error, "muted"),
-            "updating": (f"Updating: {u.step}", "accent"),
+            "updating": (t("Updating: {step}", step=tx(u.step)), "accent"),
             "failed": (u.error, "danger"),
         }[u.state]
         self.status.setText(text)
         from . import theme
         theme.restyle(self.status, tone=tone)
         if u.last_checked:
-            self.when.setText("Checked " + time.strftime("%H:%M", time.localtime(u.last_checked)))
+            self.when.setText(t("Checked") + " " + time.strftime("%H:%M", time.localtime(u.last_checked)))
 
 
 def nav_badge() -> QWidget:
     """The small "Update" pill on the Settings button while an update waits."""
-    pill = label("Update", "badge")
+    pill = label(t("Update"), "badge")
     pill.setAlignment(Qt.AlignCenter)
     return pill
 

@@ -12,6 +12,7 @@ from src.paths import data_dir, is_mac, open_path
 from src.transcribe import CONNECTION, JOBS, Cluster, check_cluster, missing_tools, set_up_cluster
 
 from . import theme
+from .i18n import LANG, LANGUAGES, t
 from .state import AppState, in_thread
 from .updates import Updates, UpdatesCard
 from .widgets import Banner, Card, PathField, Segmented, button, field, label, row
@@ -25,8 +26,8 @@ class _Status(QObject):
 
 
 class SettingsPage(QWidget):
-    name, title = "settings", "Settings"
-    subtitle = "Saved on this computer only."
+    name, title = "settings", t("Settings")
+    subtitle = t("Saved on this computer only.")
 
     def __init__(self, state: AppState) -> None:
         super().__init__()
@@ -37,19 +38,21 @@ class SettingsPage(QWidget):
         lay.setSpacing(16)
 
         # API key
-        key = Card("Anthropic API key", None, "Summaries are written by Claude, through your own Anthropic account: paste an API key here (it starts with sk-ant-). Save and test checks it with one tiny request. Add credit under Billing on console.anthropic.com.")
+        key = Card(t("Anthropic API key"), None, t("Summaries are written by Claude, through your own Anthropic account: "
+                                                  "paste an API key here (it starts with sk-ant-). Save and test checks it "
+                                                  "with one tiny request. Add credit under Billing on console.anthropic.com."))
         self.key_state = label("", tone="muted", wrap=True)
         key.body.addWidget(self.key_state)
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
-        self.key.setPlaceholderText("Paste a new key: sk-ant-…")
+        self.key.setPlaceholderText(t("Paste a new key: sk-ant-…"))
         self.key.returnPressed.connect(self._save_key)
-        self.key_save = button("Save and test", "primary", self._save_key)
-        self.key_test = button("Test", on_click=self._test_key)
-        self.key_remove = button("Remove", on_click=self._remove_key)
+        self.key_save = button(t("Save and test"), "primary", self._save_key)
+        self.key_test = button(t("Test"), on_click=self._test_key)
+        self.key_remove = button(t("Remove"), on_click=self._remove_key)
         key.body.addLayout(row(self.key, self.key_save, self.key_test, self.key_remove))
-        link = label(f'Keys are made at <a href="{KEYS_URL}">console.anthropic.com</a>. The app keeps yours in '
-                     f"{api_key.STORE_NAME}.", "hint", wrap=True)
+        link = label(t('Keys are made at <a href="{url}">console.anthropic.com</a>. The app keeps yours in {store}.',
+                       url=KEYS_URL, store=t(api_key.STORE_NAME)), "hint", wrap=True)
         link.setOpenExternalLinks(True)
         key.body.addWidget(link)
         self.key_result = label(wrap=True)
@@ -57,9 +60,9 @@ class SettingsPage(QWidget):
         lay.addWidget(key)
 
         # Courses folder
-        folder = Card("Courses folder", None, "The folder with one subfolder per course. Both Summarize and "
-                                              "Transcribe pick their course from it.")
-        self.base = PathField("folder", "Choose a folder")
+        folder = Card(t("Courses folder"), None, t("The folder with one subfolder per course. Both Summarize and "
+                                                  "Transcribe pick their course from it."))
+        self.base = PathField("folder", t("Choose a folder"))
         self.base.setText(state.base)
         self.base.picked.connect(state.set_base)
         self.base.edit.editingFinished.connect(lambda: os.path.isdir(self.base.text()) and state.set_base(self.base.text()))
@@ -68,22 +71,30 @@ class SettingsPage(QWidget):
         lay.addWidget(folder)
 
         # Appearance
-        look = Card("Appearance", None, "Light or dark colors. System follows the "
-                                 f"{'macOS' if is_mac() else 'Windows'} setting.")
-        self.theme = Segmented([("System", "system"), ("Light", "light"), ("Dark", "dark")],
+        look = Card(t("Appearance"), None, t("Light or dark colors. System follows the {system} setting.",
+                                             system="macOS" if is_mac() else "Windows"))
+        self.theme = Segmented([(t("System"), "system"), (t("Light"), "light"), (t("Dark"), "dark")],
                                settings.get("theme", "system"))
         self.theme.changed.connect(self._set_theme)
         look.body.addWidget(self.theme)
         lay.addWidget(look)
 
+        # Language
+        language = Card("Language · שפה", None, t("The app's language. Changing it restarts the app."))
+        self.language = Segmented(LANGUAGES, LANG)
+        self.language.changed.connect(self._set_language)
+        self.language_note = label("", tone="muted", wrap=True)
+        language.body.addLayout(row(self.language, self.language_note, None, spacing=12))
+        lay.addWidget(language)
+
         # Cluster
-        cluster = Card("Transcription cluster",
-                       "Transcribe runs Whisper on a Slurm GPU cluster you reach with ssh and a key (no password "
-                       f'prompts). <a href="{REPO_URL}#setting-up-your-cluster">How to set it up</a>.')
+        cluster = Card(t("Transcription cluster"),
+                       t('Transcribe runs Whisper on a Slurm GPU cluster you reach with ssh and a key (no password '
+                         'prompts). <a href="{url}">How to set it up</a>.', url=f"{REPO_URL}#setting-up-your-cluster"))
         cluster.body.itemAt(1).widget().setOpenExternalLinks(True)
         saved = Cluster.load()
         self.fields: dict[str, QLineEdit] = {}
-        for title, rows in (("Connection", CONNECTION), ("Jobs", JOBS)):
+        for title, rows in ((t("Connection"), CONNECTION), (t("Jobs"), JOBS)):
             cluster.body.addSpacing(4)
             cluster.body.addWidget(label(title, "big"))
             grid = QGridLayout()
@@ -91,20 +102,20 @@ class SettingsPage(QWidget):
             grid.setVerticalSpacing(12)
             for i, (name, attr, hint, optional) in enumerate(rows):
                 edit = QLineEdit(getattr(saved, attr))
-                edit.setPlaceholderText("Optional" if optional else "")
+                edit.setPlaceholderText(t("Optional") if optional else "")
                 self.fields[attr] = edit
                 if attr == "key":
-                    widget = row(edit, button("Browse…", on_click=self._browse_key))
+                    widget = row(edit, button(t("Browse…"), on_click=self._browse_key))
                 else:
                     widget = edit
-                grid.addLayout(field(name, widget, hint), i // 2, i % 2)
+                grid.addLayout(field(t(name), widget, t(hint)), i // 2, i % 2)
             grid.setColumnStretch(0, 1)
             grid.setColumnStretch(1, 1)
             cluster.body.addLayout(grid)
         cluster.body.addSpacing(4)
-        self.c_save = button("Save", "primary", self._save_cluster)
-        self.c_test = button("Test connection", on_click=self._test_cluster)
-        self.c_setup = button("Set up cluster…", on_click=self._set_up)
+        self.c_save = button(t("Save"), "primary", self._save_cluster)
+        self.c_test = button(t("Test connection"), on_click=self._test_cluster)
+        self.c_setup = button(t("Set up cluster…"), on_click=self._set_up)
         cluster.body.addLayout(row(self.c_save, self.c_test, self.c_setup, None))
         self.c_banner = Banner()
         cluster.body.addWidget(self.c_banner)
@@ -113,9 +124,9 @@ class SettingsPage(QWidget):
         # Updates and About
         updates = getattr(state, "updates", None) or Updates(auto=False)
         lay.addWidget(UpdatesCard(updates))
-        about = Card("About")
-        about.body.addLayout(row(button("Open data folder", on_click=lambda: open_path(data_dir())),
-                                 button("Project page", "link", lambda: open_path(REPO_URL)), None))
+        about = Card(t("About"))
+        about.body.addLayout(row(button(t("Open data folder"), on_click=lambda: open_path(data_dir())),
+                                 button(t("Project page"), "link", lambda: open_path(REPO_URL)), None))
         lay.addWidget(about)
         lay.addStretch(1)
 
@@ -127,11 +138,11 @@ class SettingsPage(QWidget):
     # -- API key ------------------------------------------------------------------------------------------
     def _key_state(self) -> None:
         if os.environ.get("ANTHROPIC_API_KEY"):
-            text = "Using ANTHROPIC_API_KEY from the environment (.env or the shell)."
+            text = t("Using ANTHROPIC_API_KEY from the environment (.env or the shell).")
         elif api_key.stored():
-            text = "A key is saved."
+            text = t("A key is saved.")
         else:
-            text = "No key yet. Summaries need one."
+            text = t("No key yet. Summaries need one.")
         self.key_state.setText(text)
         self.key_test.setEnabled(bool(api_key.get()))
         self.key_remove.setEnabled(bool(api_key.stored()))
@@ -145,7 +156,7 @@ class SettingsPage(QWidget):
         if not key:
             return
         self.key_save.setEnabled(False)
-        self._show_key("Checking the key…", "muted")
+        self._show_key(t("Checking the key…"), "muted")
 
         def done(result) -> None:
             self.key_save.setEnabled(True)
@@ -154,7 +165,7 @@ class SettingsPage(QWidget):
                 try:
                     api_key.save(key)
                     self.key.clear()
-                    msg = "Saved. " + msg
+                    msg = t("Saved.") + " " + msg
                 except Exception as e:  # noqa: BLE001
                     ok, msg = False, str(e)
             self._show_key(msg, "success" if ok else "danger")
@@ -163,15 +174,15 @@ class SettingsPage(QWidget):
         in_thread(lambda: api_key.check(key), done)
 
     def _test_key(self) -> None:
-        self._show_key("Checking the key…", "muted")
+        self._show_key(t("Checking the key…"), "muted")
         in_thread(lambda: api_key.check(api_key.get()),
                   lambda r: self._show_key(*((r[1], "success" if r[0] else "danger") if isinstance(r, tuple)
                                              else (str(r), "danger"))))
 
     def _remove_key(self) -> None:
-        if QMessageBox.question(self, "Remove key", "Remove the saved API key from this computer?") == QMessageBox.Yes:
+        if QMessageBox.question(self, t("Remove key"), t("Remove the saved API key from this computer?")) == QMessageBox.Yes:
             api_key.delete()
-            self._show_key("Removed.", "muted")
+            self._show_key(t("Removed."), "muted")
             self.state.key_changed.emit()
 
     # -- appearance ---------------------------------------------------------------------------------------
@@ -179,13 +190,34 @@ class SettingsPage(QWidget):
         settings.save(theme=mode)
         theme.apply(QApplication.instance(), mode)
 
+    # -- language -----------------------------------------------------------------------------------------
+    def _set_language(self, lang: str) -> None:
+        """Saved, then the app restarts in it (the texts are read once, at startup). While a summary or a
+        transcription runs, the restart waits: the language applies the next time the app starts."""
+        settings.save(language=lang)
+        if lang == LANG:
+            self.language_note.setText("")
+            return
+        busy = getattr(self.state, "busy", lambda: None)()
+        if busy:
+            self.language_note.setText(t("Applies the next time the app starts (a run is going now)."))
+            return
+        try:
+            updater.restart_from_source()
+        except OSError as e:
+            self.language_note.setText(t("Restart the app to switch: {error}", error=e))
+            return
+        quit = getattr(self.state, "quit_app", None)
+        if quit:
+            quit()
+
     # -- cluster ------------------------------------------------------------------------------------------
     def _cluster(self) -> Cluster:
         return Cluster(**{f.name: self.fields[f.name].text().strip() for f in fields(Cluster)})
 
     def _browse_key(self) -> None:
         start = os.path.expanduser("~/.ssh")
-        path, _ = QFileDialog.getOpenFileName(self, "Choose your private key", start if os.path.isdir(start) else "")
+        path, _ = QFileDialog.getOpenFileName(self, t("Choose your private key"), start if os.path.isdir(start) else "")
         if path:
             self.fields["key"].setText(os.path.normpath(path))
 
@@ -199,7 +231,7 @@ class SettingsPage(QWidget):
     def _save_cluster(self) -> None:
         if cluster := self._valid():
             cluster.save()
-            self.c_banner.show_message("success", "Saved.")
+            self.c_banner.show_message("success", t("Saved."))
 
     def _busy(self, on: bool) -> None:
         for b in (self.c_test, self.c_setup):
@@ -210,7 +242,7 @@ class SettingsPage(QWidget):
         ok, msg = result if isinstance(result, tuple) else (False, str(result))
         if ok and save:
             self._cluster().save()
-            msg += " Settings saved."
+            msg += " " + t("Settings saved.")
         self.c_banner.show_message("success" if ok else "error", msg)
 
     def _test_cluster(self) -> None:
@@ -220,7 +252,7 @@ class SettingsPage(QWidget):
             self.c_banner.show_message("error", "\n".join(missing))
             return
         self._busy(True)
-        self.c_banner.show_message("info", "Connecting…")
+        self.c_banner.show_message("info", t("Connecting…"))
         in_thread(lambda: check_cluster(cluster), self._report)
 
     def _set_up(self) -> None:
@@ -230,15 +262,15 @@ class SettingsPage(QWidget):
             self.c_banner.show_message("error", "\n".join(missing))
             return
         if QMessageBox.question(
-                self, "Set up cluster",
-                f"This copies the app's cluster code into {cluster.folder} on {cluster.host} (replacing the scripts "
-                "there, not your results), then runs setup.sh there: it makes the Python env with conda and downloads "
-                "the Whisper model (~3 GB).\n\nThe first time takes 10-30 minutes. It keeps running on the cluster if "
-                "you close the app; press Set up cluster again to watch it.",
+                self, t("Set up cluster"),
+                t("This copies the app's cluster code into {folder} on {host} (replacing the scripts there, not your "
+                  "results), then runs setup.sh there: it makes the Python env with conda and downloads the Whisper "
+                  "model (~3 GB).\n\nThe first time takes 10-30 minutes. It keeps running on the cluster if you close "
+                  "the app; press Set up cluster again to watch it.", folder=cluster.folder, host=cluster.host),
                 QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:
             return
         self._busy(True)
-        self.c_banner.show_message("info", "Connecting…")
+        self.c_banner.show_message("info", t("Connecting…"))
         in_thread(lambda: set_up_cluster(cluster, self.setup_status.text.emit, lambda: self.closing),
                   lambda r: self._report(r, save=True))
 

@@ -10,6 +10,7 @@ from src.config import parse_range, range_label
 from src.course_scan import Chapter, CourseScan
 
 from . import theme
+from .i18n import t, tx
 from .widgets import Card, button, label, row
 
 ROW_H = 34
@@ -73,11 +74,11 @@ class ChapterList(Card):
         self.running = False
         self.progress: dict[str, object] = {}  # unit name -> src.progress.Chapter, during a run
         self.rows: list[Chapter] = []
-        self.hint = label("Click a lecture to leave it out or put it back.", "hint")
-        self.all_btn = button("Select all", "link", self._select_all)
-        self.body.addLayout(row(label("Chapters", "section"), self.hint, None, self.all_btn, spacing=12))
+        self.hint = label(t("Click a lecture to leave it out or put it back."), "hint")
+        self.all_btn = button(t("Select all"), "link", self._select_all)
+        self.body.addLayout(row(label(t("Chapters"), "section"), self.hint, None, self.all_btn, spacing=12))
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["", "#", "LECTURE", "STATUS"])
+        self.table.setHorizontalHeaderLabels(["", "#", t("LECTURE"), t("STATUS")])
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setSelectionMode(QAbstractItemView.NoSelection)
@@ -86,14 +87,14 @@ class ChapterList(Card):
         self.table.verticalHeader().setDefaultSectionSize(ROW_H)
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         head = self.table.horizontalHeader()
-        head.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        head.setDefaultAlignment(Qt.AlignLeading | Qt.AlignVCenter)
         for col, width in ((0, 40), (1, 46), (3, 200)):
             head.setSectionResizeMode(col, QHeaderView.Fixed)
             self.table.setColumnWidth(col, width)
         head.setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.cellClicked.connect(self._clicked)
         self.body.addWidget(self.table)
-        self.empty = label("Choose a course to see its lectures.", tone="muted")
+        self.empty = label(t("Choose a course to see its lectures."), tone="muted")
         self.body.addWidget(self.empty)
         lectures.textChanged.connect(lambda _: self.refresh())
         theme.notifier.changed.connect(self.refresh)
@@ -135,7 +136,7 @@ class ChapterList(Card):
         self.table.setFixedHeight(self.table.horizontalHeader().height() + 4 + ROW_H * min(len(self.rows), 12))
         self.table.setVisible(bool(self.rows))
         self.empty.setVisible(not self.rows)
-        self.empty.setText("No lectures found in this course yet." if scan else "Choose a course to see its lectures.")
+        self.empty.setText(t("No lectures found in this course yet.") if scan else t("Choose a course to see its lectures."))
         self.refresh()
 
     # -- marks ----------------------------------------------------------------------------------------------
@@ -160,11 +161,11 @@ class ChapterList(Card):
             name.setIcon(transcript if ch.transcript else QIcon())
             status = self.table.item(i, 3)
             if run:
-                text, tone = ("Done", "success") if run.done else (run.label, "accent")
+                text, tone = (t("Done"), "success") if run.done else (tx(run.label), "accent")
             elif self.running:
                 text, tone = "", "muted"
             else:
-                text, tone = ("Summarized (free)" if ch.cached and on else "", "muted")
+                text, tone = (t("Summarized (free)") if ch.cached and on else "", "muted")
             status.setText(text)
             status.setForeground(QColor(theme.T[tone]))
             faded = QColor(theme.T["text" if on or self.running else "faint"])
@@ -174,9 +175,9 @@ class ChapterList(Card):
             font.setBold(bool(run and not run.done))
             name.setFont(font)
             clickable = ch.number is not None and not ch.exercise and not self.running
-            tip = [ch.file] if ch.file else ["A transcript with no slides"]
-            tip += ["A transcript of its recording is used too."] if ch.transcript and ch.file else []
-            tip += [("Click to leave it out." if on else "Click to summarize it.")] if clickable else []
+            tip = [ch.file] if ch.file else [t("A transcript with no slides")]
+            tip += [t("A transcript of its recording is used too.")] if ch.transcript and ch.file else []
+            tip += [(t("Click to leave it out.") if on else t("Click to summarize it."))] if clickable else []
             name.setToolTip("\n".join(tip))
 
     def _clicked(self, r: int, _c: int) -> None:

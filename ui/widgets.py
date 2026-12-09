@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QFileDi
                                QLineEdit, QProgressBar, QPushButton, QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
 from . import theme
+from .i18n import t
 
 
 def label(text: str = "", role: str | None = None, wrap: bool = False, tone: str | None = None) -> QLabel:
@@ -253,7 +254,7 @@ class PathField(QWidget):
         self.edit = QLineEdit()
         self.edit.setPlaceholderText(placeholder)
         lay.addWidget(self.edit, 1)
-        lay.addWidget(button("Browse…", on_click=self._browse))
+        lay.addWidget(button(t("Browse…"), on_click=self._browse))
 
     def text(self) -> str:
         return self.edit.text().strip()
@@ -266,10 +267,10 @@ class PathField(QWidget):
         if start and not Path(start).is_dir():
             start = str(Path(start).parent)
         if self.kind == "folder":
-            path = QFileDialog.getExistingDirectory(self, "Choose a folder", start)
+            path = QFileDialog.getExistingDirectory(self, t("Choose a folder"), start)
         else:
-            path, _ = QFileDialog.getOpenFileName(self, "Choose a file", start,
-                                                  "PDF files (*.pdf)" if self.kind == "pdf" else "All files (*)")
+            path, _ = QFileDialog.getOpenFileName(self, t("Choose a file"), start,
+                                                  t("PDF files (*.pdf)") if self.kind == "pdf" else t("All files (*)"))
         if path:
             self.edit.setText(os.path.normpath(path))
             self.picked.emit(self.text())
@@ -337,7 +338,7 @@ class Banner(QFrame):
         self.actions.setSpacing(4)
         lay.addLayout(self.actions)
         close = button("", "link", self.hide, icon="")
-        close.setToolTip("Dismiss")
+        close.setToolTip(t("Dismiss"))
         lay.addWidget(close, 0, Qt.AlignTop)
         self.kind = "info"
         theme.notifier.changed.connect(self._paint_icon)
@@ -366,9 +367,9 @@ class RunPanel(Card):
     def __init__(self, run_text: str = "Run") -> None:
         super().__init__()
         self.run_btn = button(run_text, "primary", icon="")
-        self.stop_btn = button("Stop", icon="")
+        self.stop_btn = button(t("Stop"), icon="")
         self.stop_btn.setEnabled(False)
-        self.status = label("Ready", tone="muted")
+        self.status = label(t("Ready"), tone="muted")
         self.status.setStyleSheet("font-weight: 600;")
         self.extra = QHBoxLayout()
         self.extra.setSpacing(8)
