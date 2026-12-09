@@ -25,7 +25,13 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 echo "• bundling Python engine"
 cp "$HERE/Info.plist" "$APP/Contents/"
-cp "$HERE/Resources/setup_env.sh" "$APP/Contents/Resources/"
+cp "$HERE/Resources/setup_env.sh" "$HERE/Resources/updater.sh" "$APP/Contents/Resources/"
+# Which commit this build is, so the Update button can tell what's newer on GitHub.
+COMMIT=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "")
+DIRTY=$(git -C "$ROOT" status --porcelain 2>/dev/null | grep -v '^??' | head -n 1)
+/usr/libexec/PlistBuddy -c "Add :CSBuildCommit string $COMMIT" -c "Add :CSBuildDirty bool $([[ -n $DIRTY ]] && echo true || echo false)" \
+  -c "Add :CSBuildDate string $(date +%Y-%m-%dT%H:%M:%S)" "$APP/Contents/Info.plist"
+echo "  commit ${COMMIT:0:7}${DIRTY:+ (with local changes)}"
 cp -R "$ROOT/main.py" "$ROOT/transcribe_cli.py" "$ROOT/requirements.txt" "$ROOT/src" "$ROOT/assets" "$ROOT/cluster" "$APP/Contents/Resources/engine/"
 find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
 

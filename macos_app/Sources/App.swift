@@ -92,6 +92,7 @@ struct CourseSummarizerApp: App {
 
 struct MenuBarLabel: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject private var up = UpdateModel.shared
     var body: some View {
         switch model.run {
         case .running:
@@ -102,7 +103,15 @@ struct MenuBarLabel: View {
         case .failed:
             Image(systemName: "exclamationmark.triangle")
         default:
-            Image(systemName: "graduationcap")
+            if up.hasUpdate {
+                // the cap with a small arrow: there's an update waiting
+                HStack(spacing: 1) {
+                    Image(systemName: "graduationcap")
+                    Image(systemName: "arrow.down.circle.fill").font(.system(size: 8))
+                }
+            } else {
+                Image(systemName: "graduationcap")
+            }
         }
     }
 }

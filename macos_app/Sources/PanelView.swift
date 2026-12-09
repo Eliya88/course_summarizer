@@ -457,6 +457,7 @@ struct SettingsView: View {
                     Link("Billing ↗", destination: URL(string: "https://console.anthropic.com/settings/billing")!).font(.caption)
                 }
             }
+            UpdateSettings()
             Toggle("הפעל אוטומטית עם הדלקת המחשב", isOn: $login)
                 .toggleStyle(.switch).controlSize(.small)
                 .onAppear { login = model.launchAtLogin }
