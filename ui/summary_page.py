@@ -1,6 +1,7 @@
 """The Summarize page: pick a course or a book's chapters and options, run main.py, follow its progress."""
 from __future__ import annotations
 
+import json
 import re
 import time
 from pathlib import Path
@@ -10,12 +11,20 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QVBoxLayout,
 
 from src import api_key, settings
 from src.paths import FROZEN, REPO, data_dir, is_mac, open_path, reveal, summary_command
+from src.course_scan import scan_course
 from src.progress import Progress
 
 from . import theme
-from .state import AppState
+from .chapter_list import ChapterList
+from .costs_page import money
+from .state import AppState, in_thread
 from .widgets import (Card, CourseCombo, PathField, RunPanel, Segmented, ToggleRow, button, field, info_badge,
                       label, row)
+
+# The models a summary can be written with (main.py --model), cheapest first; the first is the default.
+MODELS = [("Haiku 5.5", "claude-haiku-5-5", "Fast and cheap. The default."),
+          ("Sonnet 5.5", "claude-sonnet-5-5", "Better writing, about 20 times Haiku's price."),
+          ("Opus 5.5", "claude-opus-5-5", "The most thorough, about 40 times Haiku's price.")]
 
 OUTPUT_RE = re.compile(r"^(?:Copied to|Done\. Wrote): (.+\.pdf)\s*$")
 SKIPPED = "Skipped (not summarized yet): "
@@ -31,6 +40,8 @@ HELP = {
     "book": "A textbook PDF. Its chapters are found from the PDF's bookmarks.",
     "chapters": "The chapter numbers to summarize: one (4), a range (1-5) or a list (1,3,5).",
     "focus": "Optional: an assignment PDF. The summary goes deep on what the assignment needs.",
+    "model": "The Claude model that writes the summary. Each model's summaries are saved apart, so switching "
+             "makes every lecture again (and costs again); switching back finds the old ones.",
     "exercises": "Also summarize the exercise and tutorial units, not just the lectures.",
     "tests": "After each chapter, add a question from the course's past exams with a worked solution. "
              "Needs an Exams folder in the course.",
@@ -47,6 +58,33 @@ HELP = {
                "course from what's already been summarized. Nothing is sent to Claude, it takes seconds, and "
                "your highlights from the part PDFs come along. Lectures you haven't summarized yet are left out.",
 }
+
+
+BILLING_URL = "https://console.anthropic.com/settings/billing"
+
+# What a failed run's output says, and what to tell the user instead: (words in the output, message, fix).
+# The fix is "settings" (Settings page), "billing" (Anthropic's billing page) or None.
+FRIENDLY = [
+    (("credit balance",), "Your Anthropic account is out of credit. Add credit, then run again "
+                          "(summarized chapters are kept, so it picks up where it stopped).", "billing"),
+    (("invalid x-api-key", "authentication_error", "authenticationerror", "error code: 401"),
+     "Claude didn't accept your API key. Check it in Settings.", "settings"),
+    (("rate limit", "rate_limit_error", "error code: 429"),
+     "Claude is getting too many requests right now. Wait a few minutes and run again.", None),
+    (("is it open in a pdf reader",), "The summary PDF is open in another program. Close it and run again "
+                                      "(it's quick: the chapters are saved).", None),
+    (("has no such lecture",), "No lectures in the range you chose. Pick lectures from the list, or clear "
+                               "the Lectures box for all of them.", None),
+]
+
+
+def friendly_error(lines: list[str]) -> tuple[str, str | None] | None:
+    """A plain message (and its fix) for a failed run's output, or None when it's not one we know."""
+    text = "".join(lines[-40:]).lower()
+    for words, message, fix in FRIENDLY:
+        if any(w in text for w in words):
+            return message, fix
+    return None
 
 
 def log_path() -> Path:
@@ -109,6 +147,8 @@ class SummaryPage(QWidget):
         cp.setSpacing(12)
         cp.addLayout(field("Course", row(self.course, button("Check folders", on_click=self._check_folders)),
                            HELP["course"]))
+        self.course_info = label("", "hint", wrap=True)  # what the course folder holds (src/course_scan.py)
+        cp.addWidget(self.course_info)
         self.lectures = QLineEdit(self.saved.get("lectures", ""))
         self.lectures.setPlaceholderText("All — or 3, 3-5, 3-")
         self.lectures.setMaximumWidth(220)
@@ -130,8 +170,16 @@ class SummaryPage(QWidget):
         bp.addLayout(field("Focus PDF", self.focus, HELP["focus"]))
         source.body.addWidget(self.book_panel)
         lay.addWidget(source)
+        self.chapter_list = ChapterList(self.lectures)
+        lay.addWidget(self.chapter_list)
 
         options = Card("Options")
+        saved_model = settings.get("model") or MODELS[0][1]
+        self.model = Segmented([(name, mid) for name, mid, _ in MODELS],
+                               saved_model if saved_model in [m[1] for m in MODELS] else MODELS[0][1])
+        self.model_note = label("", "hint")
+        self.model.changed.connect(self._model_changed)
+        options.body.addLayout(field("Model", row(self.model, self.model_note, None, spacing=12), HELP["model"]))
         self.exercises = ToggleRow("Include exercises", HELP["exercises"])
         self.tests = ToggleRow("Add past-exam practice", HELP["tests"])
         self.keep = ToggleRow("Keep my highlights", HELP["keep"], True)
@@ -178,14 +226,60 @@ class SummaryPage(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(150)
         self.timer.timeout.connect(self._tick)
+        self._scans = 0  # the newest scan's number: an older one finishing late is dropped
+        self.scan_timer = QTimer(self)  # typing a course name rescans once the typing stops
+        self.scan_timer.setSingleShot(True)
+        self.scan_timer.setInterval(300)
+        self.scan_timer.timeout.connect(self._rescan)
+        self.course.currentTextChanged.connect(lambda _: self.scan_timer.start())
+        state.base_changed.connect(lambda _: self.scan_timer.start())
+        self.instructions.editingFinished.connect(self._rescan)
+        self.exercises.toggle.toggled.connect(self.chapter_list.set_exercises)
         self._sync_mode(self.mode.value())
+        self._model_changed(self.model.value())
 
     # -- form ---------------------------------------------------------------------------------------------
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self._rescan()  # files may have come or gone while the app was elsewhere
+
+    def _rescan(self) -> None:
+        """Reads the chosen course folder in the background and shows what it holds."""
+        if self.proc:  # the list is the run's progress; scan again when it ends
+            return
+        self._scans += 1
+        number, name = self._scans, self.course.currentText().strip()
+        folder = Path(self.state.base, name) if self.state.base and name else None
+        if not folder or not folder.is_dir():
+            self.course_info.setText("")
+            self.chapter_list.set_scan(None)
+            return
+        model, extra = self.model.value(), self.instructions.text()
+
+        def done(scan) -> None:
+            if number != self._scans or self.proc:
+                return
+            if isinstance(scan, Exception):
+                self.course_info.setText(f"Couldn't read the course folder: {scan}")
+                self.chapter_list.set_scan(None)
+                return
+            self.course_info.setText(scan.summary() if scan.lectures or scan.exercises else
+                                     "No lectures here yet: put the slides in its Lectures folder.")
+            self.chapter_list.set_scan(scan)
+
+        in_thread(lambda: scan_course(folder, model, extra), done)
+
     def _sync_mode(self, mode: str) -> None:
+        self.chapter_list.setVisible(mode == "course")
         self.course_panel.setVisible(mode == "course")
         self.book_panel.setVisible(mode == "book")
         self.combine_btn.setVisible(mode == "course")
         self.combine_info.setVisible(mode == "course")
+
+    def _model_changed(self, model: str) -> None:
+        settings.save(model=model)
+        self.model_note.setText(next(note for _, mid, note in MODELS if mid == model))
+        self._rescan()  # what's summarized already depends on the model
 
     def _toggle_advanced(self) -> None:
         self.advanced.setVisible(not self.advanced.isVisible())
@@ -239,6 +333,8 @@ class SummaryPage(QWidget):
                     self._error("The focus PDF doesn't exist.")
                     return None
                 args += ["--focus", self.focus.text()]
+        # Always given, Combine too: the model is part of each saved summary's key.
+        args += ["--model", self.model.value()]
         if self.instructions.text().strip():
             args += ["--instructions", self.instructions.text().strip()]
         if self.rebuild.text().strip() and not combine:
@@ -275,12 +371,15 @@ class SummaryPage(QWidget):
         self.buffer = b""
         self.pdf_path: str | None = None
         self.stopped = False
+        self.cost = 0.0
+        self.panel.cost.setText("")
         self.tracker = Progress(with_tests="--with-tests" in args, unit="Chapter" if "--book" in args else "Lecture")
         self.started = time.monotonic()
         self.open_btn.hide()
         self.folder_btn.hide()
         self.panel.running(True)
         self.combine_btn.setEnabled(False)
+        self.chapter_list.set_running(True)
         self.panel.set_status("Running", "accent")
 
         cmd = summary_command()
@@ -309,12 +408,20 @@ class SummaryPage(QWidget):
         *lines, self.buffer = self.buffer.split(b"\n")
         for raw in lines:
             line = raw.decode("utf-8", "replace").rstrip("\r") + "\n"
-            if line.startswith("@@USAGE@@"):  # running cost for the macOS app; the total is printed at the end
+            if line.startswith("@@USAGE@@"):  # the run's cost so far, after every Claude call: not for the log
+                self._usage(line)
                 continue
             self.output.append(line)
             if m := OUTPUT_RE.match(line):
                 self.pdf_path = m.group(1)
             self.tracker.feed(line)
+
+    def _usage(self, line: str) -> None:
+        try:
+            self.cost = float(json.loads(line[len("@@USAGE@@"):])["cost_usd"])
+        except (ValueError, KeyError, TypeError):
+            return
+        self.panel.cost.setText(f"Cost so far: {money(self.cost)}")
 
     def _elapsed(self) -> str:
         s = int(time.monotonic() - self.started)
@@ -323,6 +430,7 @@ class SummaryPage(QWidget):
     def _tick(self) -> None:
         if self.proc:
             self.panel.set_progress(self.tracker.value(), self.tracker.label)
+            self.chapter_list.show_progress(self.tracker.chapters)
             self.panel.set_status(f"Running  ·  {self._elapsed()}", "accent")
 
     def _finished(self, code: int, status) -> None:
@@ -335,6 +443,9 @@ class SummaryPage(QWidget):
         self.proc = None
         self.panel.running(False)
         self.combine_btn.setEnabled(True)
+        self.chapter_list.show_progress(self.tracker.chapters)
+        self.chapter_list.set_running(False)
+        self._rescan()  # what's summarized now
         log_path().write_text("".join(self.output), encoding="utf-8")
         took = self._elapsed()
         if code == 0 and status == QProcess.NormalExit:
@@ -347,7 +458,10 @@ class SummaryPage(QWidget):
                     open_path(self.pdf_path)
             if skipped := next((ln.strip() for ln in self.output if ln.startswith(SKIPPED)), None):
                 self.panel.banner.show_message("info", skipped)
-            self.state.notify("Summary ready", Path(self.pdf_path).name if self.pdf_path else "Done")
+            what = Path(self.pdf_path).name if self.pdf_path else "Done"
+            self.state.notify("Summary ready", f"{what}  ·  cost {money(self.cost)}" if self.cost else what)
+            if self.cost:
+                self.panel.cost.setText(f"Cost: {money(self.cost)}")
         elif self.stopped:
             self.panel.set_progress(None, "Stopped")
             self.panel.set_status("Stopped", "muted")
@@ -355,9 +469,19 @@ class SummaryPage(QWidget):
             self.panel.set_progress(None, "Failed", "failed")
             self.panel.set_status("Failed", "danger")
             tail = "".join(self.output[-8:]).strip() or f"Exit code {code}"
-            self._error(f"The run failed:\n{tail}", [("Show full log", lambda: open_path(log_path())),
-                                                     ("Copy", lambda: QApplication.clipboard().setText(tail))])
-            self.state.notify("Summary failed", tail.splitlines()[-1][:120])
+            actions = [("Show full log", lambda: open_path(log_path())),
+                       ("Copy", lambda: QApplication.clipboard().setText(tail))]
+            if known := friendly_error(self.output):
+                message, fix = known
+                if fix == "settings":
+                    actions.insert(0, ("Open Settings", lambda: self.state.navigate.emit("settings")))
+                elif fix == "billing":
+                    actions.insert(0, ("Add credit", lambda: open_path(BILLING_URL)))
+                self._error(message, actions)
+                self.state.notify("Summary failed", message[:120])
+            else:
+                self._error(f"The run failed:\n{tail}", actions)
+                self.state.notify("Summary failed", tail.splitlines()[-1][:120])
 
     def _open(self) -> None:
         if self.pdf_path and Path(self.pdf_path).exists():

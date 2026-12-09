@@ -69,6 +69,7 @@ class Chapter:
     """One chapter's step, as a span of its own 0-1 slice."""
 
     def __init__(self) -> None:
+        self.name, self.label, self.done = "", "Waiting", False  # its unit's name, its step, finished
         self.parts, self.part, self.first_topic = 1, 1, None
         self.span, self.t0 = (0.0, 0.0), time.monotonic()
 
@@ -79,7 +80,11 @@ class Chapter:
     def feed(self, s: str, summary: float) -> str | None:
         """Moves to the step `s` starts and returns its label, or None."""
         span, label = None, None
-        if s.startswith("[pipeline] Using cached result for unit"):
+        if m := re.match(r"\[pipeline\] (?:Processing|Using cached result for|Finished) unit '(.*)'$", s):
+            self.name = m[1]
+        if s.startswith("[pipeline] Finished unit"):  # its last line, past-exam page included
+            span, label, self.done = (1.0, 1.0), "Done", True
+        elif s.startswith("[pipeline] Using cached result for unit"):
             span, label = (summary, summary), "From cache"
         elif m := re.match(r"Part (\d+)/(\d+):", s):
             self.part, self.parts, self.first_topic = int(m[1]), int(m[2]), None
@@ -104,6 +109,8 @@ class Chapter:
             span = (1.0, 1.0)
         if span:
             self.span, self.t0 = span, time.monotonic()
+        if label:
+            self.label = label
         return label
 
     def value(self, now: float) -> float:

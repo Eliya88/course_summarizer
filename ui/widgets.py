@@ -380,7 +380,8 @@ class RunPanel(Card):
         self.body.addWidget(self.bar)
         self.stage = label("", tone="muted")
         self.percent = label("", "big")
-        self.body.addLayout(row(self.stage, None, self.percent))
+        self.cost = label("", tone="muted")  # "Cost so far: $0.12" on the Summarize page
+        self.body.addLayout(row(self.stage, None, self.cost, self.percent, spacing=16))
         self.banner = Banner()
         self.body.addWidget(self.banner)
 

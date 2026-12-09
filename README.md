@@ -23,7 +23,21 @@ with the app. Transcribing recordings also needs a GPU cluster, set up once unde
 
 Settings, caches and logs are kept in `%LOCALAPPDATA%\Course Summarizer` (Settings > About >
 Open data folder). Uninstalling (Windows Settings > Apps) removes the program and keeps them,
-along with the saved key. Settings > About > Check for updates says when a new version is out.
+along with the saved key.
+
+### Updates (straight from master)
+
+Every push to `master` builds a fresh installer on GitHub (the `master-latest` pre-release, named
+after its commit, e.g. `CourseSummarizer-Setup-1.4.0-abc1234.exe`). The app looks for one about 20
+seconds after it starts and then every 3 hours; Settings > Updates > **Check now** looks right away
+and shows the commit and date your copy was built from. When `master` has moved on and its
+installer is built, a banner says **Update available: N new changes**, with the list under
+*What's new*, and Settings gets a dot. **Update now** downloads the installer, checks its size and
+SHA-256, installs it silently and reopens the app. It waits while a summary or transcription is
+running, and if anything fails the installed app is left as it was and the error is shown.
+
+A build made from a commit GitHub's `master` doesn't have (a local build, or one ahead of
+`master`) says *local build* and is never offered an older version.
 
 The installed app also has a command-line twin, `course-summarizer-cli.exe` in its install
 folder (`%LOCALAPPDATA%\Programs\Course Summarizer`), which takes the same arguments as
@@ -130,10 +144,17 @@ Put your Anthropic API key in `.env` as `ANTHROPIC_API_KEY=...` (see
 credits (minimum $5) at https://console.anthropic.com - Settings > Billing.
 From source, settings, caches and logs stay in the repo's `output/` folder (which git ignores).
 
+Updating from source: the app checks `master` the same way, and **Update now** runs
+`git pull --ff-only origin master` and `pip install -r requirements.txt`, then restarts. It only
+does this on the `master` branch; on another branch, pull yourself.
+
 To build the installer: `powershell -ExecutionPolicy Bypass -File packaging\build.ps1`
 (needs Inno Setup 6: `winget install JRSoftware.InnoSetup`). It writes
-`dist\CourseSummarizer-Setup-<version>.exe`. Pushing a tag like `v1.0.1` (matching
-`__version__` in `src/__init__.py`) builds it on GitHub and attaches it to a release.
+`dist\CourseSummarizer-Setup-<version>.exe`, stamped with the commit it was built from
+(`src/_build.py`, which git ignores). Pushing a tag like `v1.0.1` (matching
+`__version__` in `src/__init__.py`) builds it on GitHub and attaches it to a release; every push
+to `master` also rebuilds the rolling `master-latest` pre-release (`.github/workflows/master.yml`),
+which the app updates from.
 
 ## Usage
 
@@ -319,6 +340,13 @@ that was already submitted keeps running on its own and isn't submitted
 again. Only the results are downloaded.
 
 ## Cost
+
+The Windows app's **Costs** page reads `usage_log.jsonl` in the data folder (one line per run) and
+shows what you've spent: totals, a chart of cost per course, and for each course its runs with
+their tokens and the cost of each chapter, plus buttons to open the last summary or its folder.
+While a summary runs, the Summarize page shows the cost so far, and the "Summary ready"
+notification says what it cost. These are estimates from Claude's list prices; the Anthropic
+Console's usage page has the exact bill.
 
 The default model is `claude-haiku-5-5` ($0.10 / 1M input tokens and
 $0.50 / 1M output tokens for prompts up to 100K tokens; $0.50 / $2.50

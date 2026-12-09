@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import tempfile
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -101,3 +102,159 @@ def run_installer(path: Path) -> None:
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
                      creationflags=flags, close_fds=True)
+
+
+# -- Updating straight from master ------------------------------------------------------------------------
+# Every push to master is built by .github/workflows/master.yml into the pre-release "master-latest", whose
+# installer is named CourseSummarizer-Setup-<version>-<short commit>.exe. The app compares the commit it was
+# built from (src/build_info.py) with that build's commit, through GitHub's public API (no token, nothing
+# sent but the requests). A source checkout compares with master itself and updates with git.
+API = "https://api.github.com/repos/Eliya88/course_summarizer"
+MASTER_TAG = "master-latest"
+BRANCH = "master"
+
+
+@dataclass
+class Change:
+    sha: str
+    title: str
+    author: str
+    date: str  # ISO 8601
+
+
+@dataclass
+class UpdateCheck:
+    """What a check found. state:
+    "available": `target` has `changes` the installed build lacks, and (installed app) its installer is up;
+    "uptodate":  the installed build has `target` already;
+    "local":     the installed build isn't on master's line (ahead of it, on a branch, or unknown to GitHub):
+                 never offered an "update", which could be a step back;
+    "nobuild":   master has no finished build to install yet (CI still running, or none)."""
+    state: str
+    changes: list[Change]
+    target: str = ""
+    release: Optional[Release] = None
+
+
+def _api(path: str) -> Optional[dict]:
+    """GET a GitHub API path; None when GitHub doesn't know it (404, or 422 for an unknown commit)."""
+    req = urllib.request.Request(API + path, headers={**_HEADERS, "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (404, 422):
+            return None
+        raise
+
+
+def master_build() -> tuple[str, Optional[Release]]:
+    """(commit, release) of the newest master build. The release is None until its installer is up and named
+    for that commit; the commit is "" when there's no master-latest release at all."""
+    data = _api(f"/releases/tags/{MASTER_TAG}")
+    if not data:
+        return "", None
+    commit = data.get("target_commitish", "")
+    release = parse_release(data)
+    named_for_it = bool(commit) and release.installer_name.removesuffix(".exe").endswith("-" + commit[:7])
+    return commit, release if release.installer_url and named_for_it else None
+
+
+def decide(installed: str, target: str, comparison: Optional[dict], built: bool = True) -> UpdateCheck:
+    """The update decision, from the installed commit, the commit an update would bring, GitHub's
+    comparison of the two (GET /compare/<installed>...<target>; None when GitHub doesn't know the installed
+    commit) and whether that target's installer is built."""
+    if not installed:
+        return UpdateCheck("local", [], target)
+    if not target:
+        return UpdateCheck("nobuild", [])
+    if comparison is None:
+        return UpdateCheck("local", [], target)
+    status = comparison.get("status")
+    if status == "identical":
+        return UpdateCheck("uptodate", [], target)
+    if status != "ahead":  # "behind" (installed is newer than master) or "diverged" (it's on another line)
+        return UpdateCheck("local", [], target)
+    if not built:
+        return UpdateCheck("nobuild", [], target)
+    commits = comparison.get("commits") or []
+    # Merge commits only say "Merge pull request #n": list the commits they brought instead.
+    picked = [c for c in commits if len(c.get("parents") or []) < 2] or commits
+    return UpdateCheck("available", [_change(c) for c in reversed(picked)][:50], target)
+
+
+def _change(c: dict) -> Change:
+    """One commit of GitHub's compare answer, newest first in the list."""
+    info = c.get("commit") or {}
+    author = info.get("author") or {}
+    return Change(c.get("sha", "")[:7], (info.get("message") or "").strip().partition("\n")[0],
+                  author.get("name", ""), author.get("date", ""))
+
+
+def check_for_update(installed: str, from_source: bool) -> UpdateCheck:
+    """Looks on GitHub for something newer than `installed`. Raises when GitHub can't be reached."""
+    if from_source:
+        head = _api(f"/commits/{BRANCH}")
+        target, release, built = (head or {}).get("sha", ""), None, True
+    else:
+        target, release = master_build()
+        built = release is not None
+    comparison = _api(f"/compare/{installed}...{target}") if installed and target else None
+    result = decide(installed, target, comparison, built)
+    result.release = release
+    return result
+
+
+def ago(iso: str, now: Optional[float] = None) -> str:
+    """"3 hours ago" for an ISO 8601 time; "" when it can't be read."""
+    import time
+    from datetime import datetime
+    try:
+        then = datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return ""
+    s = max(0, int((time.time() if now is None else now) - then))
+    for size, unit in ((86400 * 365, "year"), (86400 * 30, "month"), (86400 * 7, "week"), (86400, "day"),
+                       (3600, "hour"), (60, "minute")):
+        if s >= size:
+            n = s // size
+            return f"{n} {unit}{'s' if n > 1 else ''} ago"
+    return "just now"
+
+
+def update_source(step: Callable[[str], None]) -> None:
+    """A source checkout's "Update now": git pull --ff-only on master, then pip install -r requirements.txt.
+    Raises with git's or pip's own words when a step fails; the checkout is left as git left it."""
+    import sys
+    from .build_info import git
+    from .paths import REPO
+
+    def check(proc: subprocess.CompletedProcess, what: str) -> None:
+        if proc.returncode:
+            raise RuntimeError(f"{what} failed: {(proc.stderr or proc.stdout).strip()[-400:]}")
+
+    branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    if branch != BRANCH:
+        raise RuntimeError(f"This checkout is on branch {branch or '(none)'}. Switch to {BRANCH} to update it.")
+    step("Pulling master from GitHub")
+    check(git("pull", "--ff-only", "origin", BRANCH, timeout=300), "git pull")
+    step("Updating the Python packages")
+    check(subprocess.run([_python(sys.executable), "-m", "pip", "install", "--disable-pip-version-check", "-q",
+                          "-r", str(REPO / "requirements.txt")], cwd=REPO, capture_output=True, text=True,
+                         errors="replace", timeout=900, stdin=subprocess.DEVNULL,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)), "pip install")
+
+
+def _python(exe: str) -> str:
+    """python.exe in place of pythonw.exe (Course Summarizer.bat starts the app with pythonw), for pip."""
+    p = Path(exe)
+    console = p.with_name("python.exe")
+    return str(console) if p.name.lower() == "pythonw.exe" and console.exists() else exe
+
+
+def restart_from_source() -> None:
+    """Starts the app again from the checkout, on its own, so it outlives this process."""
+    import sys
+    from .paths import REPO
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([sys.executable, str(REPO / "app.py")], cwd=REPO, creationflags=flags, close_fds=True)

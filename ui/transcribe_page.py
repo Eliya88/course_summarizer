@@ -11,11 +11,17 @@ from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QHeaderView, QMes
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from src import settings
-from src.transcribe import GIVE_UP, Cluster, TranscribeRun, ensure_transcripts, missing_tools, pending
+from src.transcribe import (GIVE_UP, Cluster, TranscribeRun, cluster_status, ensure_transcripts, missing_tools,
+                            pending)
 
 from . import theme
-from .state import AppState
-from .widgets import Card, CourseCombo, RunPanel, button, field, label, row
+from .state import AppState, in_thread
+from .widgets import Banner, Card, CourseCombo, RunPanel, button, field, label, row
+
+# What the cluster check's answer means on this page: the banner's kind, and whether Settings fixes it.
+CLUSTER_ANSWERS = {"ok": ("success", False), "settingup": ("info", False), "nomodel": ("warning", True),
+                   "nofolder": ("warning", True), "noscripts": ("warning", True)}
+RECHECK_AFTER = 60  # seconds: opening the page again sooner doesn't check again
 
 
 class _Bridge(QObject):
@@ -40,6 +46,10 @@ class TranscribePage(QWidget):
         lay.setSpacing(16)
 
         source = Card("Source")
+        self.cluster = Banner()  # what the cluster check found when the page opened
+        source.body.addWidget(self.cluster)
+        self.checking = False
+        self.checked = 0.0
         self.course = CourseCombo(lambda: state.base)
         self.course.set_course(settings.get("transcribe_course", ""))
         self.course.currentTextChanged.connect(lambda _: self._scan())
@@ -90,6 +100,35 @@ class TranscribePage(QWidget):
 
     def busy(self) -> bool:
         return self.job is not None
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.check_cluster()
+
+    def check_cluster(self, force: bool = False) -> None:
+        """Load the saved cluster settings and check the cluster in the background. It only looks."""
+        if self.job or self.checking or (not force and time.monotonic() - self.checked < RECHECK_AFTER):
+            return
+        settings_btn = ("Open Settings", lambda: self.state.navigate.emit("settings"))
+        cluster = Cluster.load()
+        if problems := missing_tools() + cluster.problems():
+            self.cluster.show_message("warning", "Set up transcription first:\n" + "\n".join(problems), [settings_btn])
+            return
+        self.checking = True
+        self.cluster.show_message("info", "Checking the cluster…")
+
+        def done(result) -> None:
+            self.checking = False
+            self.checked = time.monotonic()
+            if isinstance(result, BaseException):
+                result = ("offline", f"Couldn't check the cluster: {result}")
+            answer, message = result
+            kind, fix = CLUSTER_ANSWERS.get(answer, ("warning", False))
+            actions = [settings_btn] if fix else []
+            if answer != "ok":
+                actions.append(("Check again", lambda: self.check_cluster(force=True)))
+            self.cluster.show_message(kind, message, actions)
+        in_thread(lambda: cluster_status(cluster), done)
 
     def _folder(self) -> Path | None:
         name = self.course.currentText()
