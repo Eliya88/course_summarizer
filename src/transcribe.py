@@ -498,6 +498,13 @@ def set_up_cluster(cluster: Cluster, status, closed) -> tuple[bool, str]:
 
 def check_cluster(cluster: Cluster) -> tuple[bool, str]:
     """(ok, message): can the cluster be reached, and is the cluster folder set up there?"""
+    answer, message = cluster_status(cluster)
+    return answer == "ok", message
+
+
+def cluster_status(cluster: Cluster) -> tuple[str, str]:
+    """(answer, message), the answer one of ok, nofolder, noscripts, noslurm, settingup, nomodel, offline or
+    unexpected. It only looks: nothing on the cluster changes."""
     folder = cluster.sh(cluster.folder)
     script = (f"cd {folder} 2>/dev/null || {{ echo nofolder; exit 0; }}; "
               "[ -f submit.sh ] && [ -f transcribe.sbatch ] && [ -f transcribe.py ] || { echo noscripts; exit 0; }; "
@@ -509,17 +516,18 @@ def check_cluster(cluster: Cluster) -> tuple[bool, str]:
     try:
         proc = _ssh(cluster, script)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return False, f"Couldn't connect: {e}"
+        return "offline", f"Couldn't connect: {e}"
     if proc.returncode:
-        return False, "Couldn't connect: " + _failed(proc)
-    answer = proc.stdout.strip().splitlines()[-1:] or [""]
-    return {
-        "ok": (True, "Connected. The cluster folder is set up."),
-        "nofolder": (False, f"Connected, but there's no {cluster.folder} folder yet. Press Set up cluster."),
-        "noscripts": (False, f"Connected, but {cluster.folder} is missing submit.sh, transcribe.sbatch or "
-                             "transcribe.py. Press Set up cluster."),
-        "noslurm": (False, "Connected, but sbatch isn't found there: is this a Slurm login node?"),
-        "settingup": (False, "Connected. Set up cluster is still running there (the model download takes "
-                             "10-30 min); check again in a few minutes."),
-        "nomodel": (False, "Connected, but the Whisper env or model isn't there yet. Press Set up cluster."),
-    }.get(answer[0], (False, f"Unexpected answer: {proc.stdout.strip()[-300:]}"))
+        return "offline", "Couldn't connect: " + _failed(proc)
+    answer = (proc.stdout.strip().splitlines()[-1:] or [""])[0]
+    message = {
+        "ok": "Connected. The cluster folder is set up.",
+        "nofolder": f"Connected, but there's no {cluster.folder} folder yet. Press Set up cluster.",
+        "noscripts": f"Connected, but {cluster.folder} is missing submit.sh, transcribe.sbatch or "
+                     "transcribe.py. Press Set up cluster.",
+        "noslurm": "Connected, but sbatch isn't found there: is this a Slurm login node?",
+        "settingup": "Connected. Set up cluster is still running there (the model download takes "
+                     "10-30 min); check again in a few minutes.",
+        "nomodel": "Connected, but the Whisper env or model isn't there yet. Press Set up cluster.",
+    }.get(answer)
+    return (answer, message) if message else ("unexpected", f"Unexpected answer: {proc.stdout.strip()[-300:]}")
