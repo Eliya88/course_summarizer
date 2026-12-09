@@ -2,7 +2,7 @@
 (the Qt app calls src/transcribe.py directly).
 
     python transcribe_cli.py config                       # print the cluster settings as JSON
-    python transcribe_cli.py config host=bgu-login user=me  # change some, print them all
+    python transcribe_cli.py config host=cluster-login user=me  # change some, print them all
     python transcribe_cli.py check                        # can the cluster be reached and is it set up?
     python transcribe_cli.py setup                        # upload cluster/ and run setup.sh there
     python transcribe_cli.py list --course DIR            # recordings with no transcript yet, as JSON

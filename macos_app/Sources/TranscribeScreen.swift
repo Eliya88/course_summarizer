@@ -50,7 +50,7 @@ struct TranscribeScreen: View {
                 GridRow {
                     Text("שרת (SSH host)")
                     HStack {
-                        field("bgu-login", $tr.host)
+                        field("cluster-login", $tr.host)
                         if !tr.sshHosts.isEmpty {
                             Menu {
                                 ForEach(tr.sshHosts, id: \.self) { h in Button(h) { tr.host = h } }
@@ -92,7 +92,7 @@ struct TranscribeScreen: View {
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             if tr.clusterOK == false {
-                Text("טיפים: ודא שה-VPN מחובר ושאפשר להתחבר בטרמינל עם ‎ssh \(tr.host.isEmpty ? "bgu-login" : tr.host)‎ בלי סיסמה. אם אין לך מפתח SSH: ssh-keygen -t ed25519 ואז ssh-copy-id לשרת (פעם אחת, עם הסיסמה).")
+                Text("טיפים: ודא שה-VPN מחובר ושאפשר להתחבר בטרמינל עם ‎ssh \(tr.host.isEmpty ? "cluster-login" : tr.host)‎ בלי סיסמה. אם אין לך מפתח SSH: ssh-keygen -t ed25519 ואז ssh-copy-id לשרת (פעם אחת, עם הסיסמה).")
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         }
