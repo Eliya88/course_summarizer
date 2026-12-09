@@ -309,6 +309,8 @@ class SummaryPage(QWidget):
         *lines, self.buffer = self.buffer.split(b"\n")
         for raw in lines:
             line = raw.decode("utf-8", "replace").rstrip("\r") + "\n"
+            if line.startswith("@@USAGE@@"):  # running cost for the macOS app; the total is printed at the end
+                continue
             self.output.append(line)
             if m := OUTPUT_RE.match(line):
                 self.pdf_path = m.group(1)

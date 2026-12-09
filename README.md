@@ -29,6 +29,23 @@ The installed app also has a command-line twin, `course-summarizer-cli.exe` in i
 folder (`%LOCALAPPDATA%\Programs\Course Summarizer`), which takes the same arguments as
 `python main.py` below.
 
+## Project layout and working together
+
+One branch, `master`, holds everything, so a change to the engine reaches both apps at once:
+
+| Folder | What it is | Who mainly works on it |
+|---|---|---|
+| `src/`, `main.py`, `transcribe_cli.py`, `cluster/` | The engine: summaries, transcription, costs. Shared by both apps. | both |
+| `ui/`, `app.py`, `packaging/` | The Qt desktop app (Windows installer, and a Mac `.dmg` of the same app) | Eliya |
+| `macos_app/` | The native macOS menu bar app (SwiftUI) | Omer |
+
+To change something: make a branch from `master` (`feat/...` or `fix/...`), push it, and open a pull
+request into `master` for the other one to look at. Before merging, run the tests (`pytest`; the
+Qt widget tests need PySide6). A change in `src/` must keep working for both apps: the Qt app reads
+main.py's output in `ui/summary_page.py` and `src/progress.py`, the Mac app in
+`macos_app/Sources/AppModel.swift`, so a new or renamed progress line needs both updated. Lines that
+start with `@@` are machine-readable markers for the Mac app.
+
 ## Install (Mac)
 
 For Macs with Apple Silicon (M1 or later), macOS 12 or newer.
@@ -83,8 +100,37 @@ unit's source filenames + modified-times, so re-running after editing one
 config or adding one new lecture doesn't re-call the API for units that
 didn't change. Use `--no-cache` to force a full re-run.
 
+## macOS menu bar app
+
+`macos_app/` holds a native macOS app (SwiftUI) that wraps the same `main.py`:
+it lives in the menu bar, and opening it from Spotlight/Finder shows a full
+window. Drag a course folder onto it, pick options (lecture range, Combine,
+exercises, past-exam pages, model), and it runs in the background with live
+progress and cost, a notification when the PDF is ready, a cost history per
+course folder, and the API key kept in the macOS Keychain.
+
+```
+./macos_app/build.sh            # builds and installs /Applications/Course Summarizer.app
+```
+
+Needs the Xcode Command Line Tools. The app ships its own copy of `main.py`
++ `src/`; on first launch it creates a private Python env in
+`~/Library/Application Support/CourseSummarizer/venv` (with `uv` if
+installed, else `python3 -m venv`; PySide6, used only by the Qt app, is
+skipped). Caches and the cost log (`usage_log.jsonl`) live there under
+`output/` (via `COURSE_SUMMARIZER_DATA`), and the final PDF is still copied
+into the course folder. Re-run `build.sh` after changing the Python code.
+PowerPoint lectures are converted with PowerPoint for Mac, Keynote or
+LibreOffice, whichever is installed. The window's Transcribe tab runs the same
+cluster transcription as the Qt app (through `transcribe_cli.py`): pick the ssh
+host from `~/.ssh/config`, press Set up cluster once, then Transcribe. Only the
+VPN is needed - jobs are submitted with `sbatch` from the login node, no
+`sinteractive`. New transcripts go into the course's existing transcripts
+folder when it has one.
+
 ## Run from source
 
+Windows:
 ```
 py -3.12 -m venv .venv
 .venv\Scripts\activate
@@ -92,6 +138,9 @@ pip install -r requirements.txt
 python app.py              # the app (or double-click Course Summarizer.bat)
 python main.py --help      # the command line
 ```
+
+macOS / Linux: the same with `python3.12 -m venv .venv` and
+`source .venv/bin/activate`.
 
 Put your Anthropic API key in `.env` as `ANTHROPIC_API_KEY=...` (see
 `.env.example`), or save it in the app's Settings. Create the key and buy prepaid
@@ -110,7 +159,8 @@ disk image. To build that one on a Mac: `bash packaging/build_mac.sh` (writes
 ### Option A: point at a course folder (no config file needed)
 
 If a course folder has a `Lectures` subfolder and/or an `Exercises` subfolder
-(matching is case-insensitive and also accepts "Exrecises", "Tutorials"),
+(matching is case-insensitive and also accepts "Exrecises", "Tutorials",
+and Hebrew names: `הרצאות`/`שקפים` for lectures, `תרגולים`/`תרגילים` for exercises),
 just run:
 
 ```

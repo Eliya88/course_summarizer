@@ -13,6 +13,31 @@ def test_slide_files_prefers_pdf_and_skips_lock_files(tmp_path):
     assert [p.name for p in slide_files(tmp_path)] == ["L1.pdf", "L2.pptx", "L10.ppt"]
 
 
+@pytest.fixture(autouse=True)
+def windows_converters(monkeypatch):
+    """The tests below cover the Windows chain; never drive the real PowerPoint/Keynote on a Mac."""
+    monkeypatch.setattr(slides, "MAC", False)
+
+
+def test_mac_tries_keynote_then_powerpoint_then_libreoffice(tmp_path, monkeypatch):
+    tried = []
+
+    def fail(name):
+        def convert(deck, pdf):
+            tried.append(name)
+            raise RuntimeError(f"{name} isn't installed")
+        return convert
+
+    monkeypatch.setattr(slides, "MAC", True)
+    monkeypatch.setattr(slides, "_keynote", fail("keynote"))
+    monkeypatch.setattr(slides, "_mac_powerpoint", lambda deck, pdf: (tried.append("powerpoint"), pdf.write_bytes(b"%PDF")))
+    monkeypatch.setattr(slides, "_libreoffice", fail("libreoffice"))
+    deck = tmp_path / "L1.pptx"
+    deck.write_bytes(b"x")
+    assert slides.to_pdf(deck, tmp_path / "out").read_bytes() == b"%PDF"
+    assert tried == ["keynote", "powerpoint"]
+
+
 @pytest.fixture
 def fake_converter(monkeypatch):
     made = []
@@ -64,13 +89,13 @@ def test_to_pdf_with_no_converter_says_what_to_do(tmp_path, monkeypatch):
     monkeypatch.setattr(slides, "_libreoffice", fail)
     deck = tmp_path / "L1.pptx"
     deck.write_bytes(b"x")
-    with pytest.raises(RuntimeError, match="install PowerPoint or LibreOffice"):
+    with pytest.raises(RuntimeError, match="install PowerPoint, Keynote \(Mac\) or LibreOffice"):
         slides.to_pdf(deck, tmp_path / "out")
     assert not list((tmp_path / "out").glob("*.pdf"))
 
 
-def test_a_mac_converts_with_libreoffice_only(tmp_path, monkeypatch):
-    monkeypatch.setattr(slides.sys, "platform", "darwin")
+def test_a_mac_never_uses_the_windows_converter(tmp_path, monkeypatch):
+    monkeypatch.setattr(slides, "MAC", True)
 
     def no_powerpoint(deck, pdf):
         raise AssertionError("PowerPoint's COM is Windows-only")
@@ -79,11 +104,13 @@ def test_a_mac_converts_with_libreoffice_only(tmp_path, monkeypatch):
         raise RuntimeError("missing")
 
     monkeypatch.setattr(slides, "_powerpoint", no_powerpoint)
-    monkeypatch.setattr(slides, "_libreoffice", fail)
+    for name in ("_keynote", "_mac_powerpoint", "_libreoffice"):
+        monkeypatch.setattr(slides, name, fail)
     deck = tmp_path / "L1.pptx"
     deck.write_bytes(b"x")
-    with pytest.raises(RuntimeError, match="install LibreOffice, or save it as PDF"):
+    with pytest.raises(RuntimeError, match=r"install PowerPoint, Keynote \(Mac\) or LibreOffice, or save it as PDF") as e:
         slides.to_pdf(deck, tmp_path / "out")
+    assert "Windows-only" not in str(e.value)  # the Windows converter was never tried
 
 
 def test_soffice_is_found_inside_the_mac_app(tmp_path, monkeypatch):

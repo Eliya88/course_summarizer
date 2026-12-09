@@ -218,6 +218,8 @@ def test_lecture_keys_read_ranges():
     assert config._lecture_keys("L1-3") == config._lecture_keys("L1-L3") == [1, 2, 3]
     assert config._lecture_keys("L1,3") == [1, 3]
     assert config._lecture_keys("Intro") == ["intro"]
+    assert config._lecture_keys("Lecture 1 - Intro") == config._lecture_keys("lec_01") == [1]
+    assert config._lecture_keys("הרצאה 3") == [3]
 
 
 def test_a_recording_named_for_a_range_goes_to_each_deck(tmp_path, monkeypatch):
@@ -277,7 +279,9 @@ def test_run_overlaps_units_and_keeps_their_order(monkeypatch, capsys):
     course = SimpleNamespace(book=False, course_name="C", units=[Unit(name=n) for n in "ABC"])
     assert pipeline.run(course)[1:] == ["A", "B", "C"]
     lines = capsys.readouterr().out.splitlines()
-    assert sorted(lines) == ["[1] start A", "[2] start B", "[3] start C"]
+    assert sorted(lines) == ["[1] [pipeline] Finished unit 'A'", "[1] start A",
+                             "[2] [pipeline] Finished unit 'B'", "[2] start B",
+                             "[3] [pipeline] Finished unit 'C'", "[3] start C"]
 
 
 def test_rebuild_skips_the_cache_only_for_the_numbered_units(monkeypatch):

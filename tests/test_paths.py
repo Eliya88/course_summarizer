@@ -1,5 +1,7 @@
 import sys
 
+import pytest
+
 from src import api_key, paths
 
 

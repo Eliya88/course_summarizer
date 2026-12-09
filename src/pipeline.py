@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from . import claude_client, pdf_utils, prompts
+from . import claude_client, pdf_utils, prompts, usage
 from .log import log, set_unit
 from .config import CourseConfig, Unit, fingerprint
 from .course_context import build_course_context
@@ -423,6 +423,7 @@ def run(course: CourseConfig, use_cache: bool = True, with_tests: bool = False,
 
     def one_unit(n: int, place: int, unit: Unit) -> str:
         set_unit(n)
+        usage.set_unit(unit.name)
         cached = use_cache and place not in rebuild
         markdown = process_unit(client, course, unit, digest, use_cache=cached)
         if exam_fp and (exam_files or _exam_cache_path(course, unit, exam_fp).exists()):
@@ -431,6 +432,7 @@ def run(course: CourseConfig, use_cache: bool = True, with_tests: bool = False,
             )
             if exam_block:
                 markdown = markdown + "\n\n" + exam_block
+        log(f"[pipeline] Finished unit '{unit.name}'")  # the macOS app marks the chapter done on this
         return markdown
 
     # Units don't depend on each other, and nearly all the time is spent

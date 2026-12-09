@@ -24,6 +24,7 @@ import glob
 import logging
 import shutil
 import sys
+import time
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -43,6 +44,7 @@ from src.config import (attach_transcripts, discover_book_config, discover_cours
 from src.keep_notes import carry_notes_many, count_notes
 from src.pdf_builder import build_pdf
 from src.pipeline import is_cached, run
+from src import usage
 
 
 def list_pdfs(dir_path: str) -> None:
@@ -69,6 +71,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--focus", type=str, help="With --book: an assignment PDF the summary should go deep on")
     parser.add_argument("--fresh-pdf", action="store_true", help="Don't carry the highlights and notes made in the previous summary PDF into the new one")
     parser.add_argument("--instructions", type=str, help='Extra instructions for the model, e.g. "Explain unfamiliar words in a footnote"')
+    parser.add_argument("--model", type=str, help="Override the Claude model (default: claude-haiku-5-5, or the YAML's model:)")
     parser.add_argument("--list-pdfs", type=str, metavar="DIR", help="List PDFs in DIR formatted for a course YAML, then exit")
     args = parser.parse_args(argv)
 
@@ -98,6 +101,8 @@ def main(argv: list[str] | None = None) -> None:
     else:
         course = load_course_config(Path(args.course))
 
+    if args.model:
+        course.model = args.model
     course.instructions = (args.instructions or "").strip()
     if not args.book and (n_transcripts := attach_transcripts(course)):
         print(f"  Transcripts: {n_transcripts} from {course.transcripts_dir}")
@@ -147,43 +152,63 @@ def main(argv: list[str] | None = None) -> None:
     for p in sorted(rebuild):
         print(f"  [--rebuild] making lecture {numbers[p - 1]} again: {course.units[p - 1].name}")
 
-    sections = run(
-        course,
-        use_cache=not args.no_cache,
-        with_tests=args.with_tests,
-        rebuild=rebuild,
-        select=places,
-        cached_only=args.combine,
-        title=title,
-    )
+    started = time.time()
+    status, final_pdf = "failed", None
+    try:
+        sections = run(
+            course,
+            use_cache=not args.no_cache,
+            with_tests=args.with_tests,
+            rebuild=rebuild,
+            select=places,
+            cached_only=args.combine,
+            title=title,
+        )
 
-    stem = course.course_name.replace(' ', '_') + "_summary"
-    output_path = course.output_dir / (f"{stem}_{part}.pdf" if part else f"{stem}.pdf")
-    copy_to = course.root_dir / output_path.name if (args.course_dir or args.book) else None
-    # The copy the reader opens (next to the course) is where highlights get saved. Combine also
-    # brings along the ones made in the range PDFs (course_summary_L1-4.pdf, ...).
-    sources = [copy_to or output_path]
-    if args.combine:
-        sources += sorted((copy_to or output_path).parent.glob(f"{glob.escape(stem)}_L*.pdf"))
-    previous = [b for s in sources if (b := _back_up_notes(s, course.output_dir))] if not args.fresh_pdf else []
+        stem = course.course_name.replace(' ', '_') + "_summary"
+        output_path = course.output_dir / (f"{stem}_{part}.pdf" if part else f"{stem}.pdf")
+        copy_to = course.root_dir / output_path.name if (args.course_dir or args.book) else None
+        # The copy the reader opens (next to the course) is where highlights get saved. Combine also
+        # brings along the ones made in the range PDFs (course_summary_L1-4.pdf, ...).
+        sources = [copy_to or output_path]
+        if args.combine:
+            sources += sorted((copy_to or output_path).parent.glob(f"{glob.escape(stem)}_L*.pdf"))
+        previous = [b for s in sources if (b := _back_up_notes(s, course.output_dir))] if not args.fresh_pdf else []
 
-    print("Building the PDF...")
-    build_pdf(
-        sections,
-        output_path,
-        course_name=title,
-        chapter_titles=[u.name for u in units],
-    )
-    if previous:
-        _carry_notes(previous, output_path)
-    print(f"\nDone. Wrote: {output_path}")
-    if copy_to:
-        try:
-            shutil.copy2(output_path, copy_to)
-        except PermissionError:
-            sys.exit(f"Couldn't replace {copy_to} - is it open in a PDF reader? "
-                     f"Close it and run again (the cache makes that quick), or copy the new PDF from {output_path}")
-        print(f"Copied to: {copy_to}")
+        print("Building the PDF...")
+        build_pdf(
+            sections,
+            output_path,
+            course_name=title,
+            chapter_titles=[u.name for u in units],
+        )
+        if previous:
+            _carry_notes(previous, output_path)
+        print(f"\nDone. Wrote: {output_path}")
+        if copy_to:
+            try:
+                shutil.copy2(output_path, copy_to)
+            except PermissionError:
+                sys.exit(f"Couldn't replace {copy_to} - is it open in a PDF reader? "
+                         f"Close it and run again (the cache makes that quick), or copy the new PDF from {output_path}")
+            print(f"Copied to: {copy_to}")
+
+        final_pdf = str(copy_to or output_path)
+        status = "done"
+    except KeyboardInterrupt:
+        status = "cancelled"
+        raise
+    finally:
+        # Every run that reached Claude is logged - a failed or cancelled one still cost money.
+        usage.write_log(
+            course.output_dir.parent / "usage_log.jsonl",
+            course=course.course_name,
+            course_dir=str(course.root_dir.resolve()),
+            model=course.model,
+            status=status,
+            started=started,
+            pdf=final_pdf,
+        )
 
 
 def _back_up_notes(pdf_path: Path, backup_dir: Path) -> Path | None:

@@ -164,7 +164,12 @@ CLUSTER_FILES = ("submit.sh", "transcribe.sbatch", "transcribe.py", "setup.sh")
 # "Set up cluster" steps. setup.sh runs detached (like the jobs), so a dropped VPN or a closed
 # window doesn't stop the ~3 GB model download; the window just watches its log.
 # `[s]etup` keeps pgrep from matching the command that runs pgrep.
-_RUNNING = "pgrep -u \"$(id -u)\" -f 'bash -l [s]etup.sh' > /dev/null"
+# "Is setup.sh running?" is read off a heartbeat file the setup touches every 20 s, not pgrep:
+# a cluster address can hand each connection to a different login node (slurm.bgu.ac.il does),
+# and pgrep only sees the node it runs on, while the home folder is shared by all of them.
+# Run from the cluster folder.
+# No braces here: the SETUP scripts below go through str.format().
+_RUNNING = "[ ! -f logs/setup.rc ] && find logs/setup.alive -mmin -2 2>/dev/null | grep -q ."
 SETUP = {
     # make the folder; say so if a setup is already running there, so the files aren't replaced under it
     "prepare": "mkdir -p {dir}/logs {dir}/.incoming && cd {dir} && if " + _RUNNING + "; then echo running; else echo ready; fi",
@@ -174,7 +179,8 @@ SETUP = {
     "start": r"""cd {dir} || exit 1
 mv -f .incoming/* . && rmdir .incoming || exit 1
 rm -f logs/setup.rc
-{env}setsid nohup bash -c "bash -l setup.sh > logs/setup.log 2>&1; echo \$? > logs/setup.rc" > /dev/null 2>&1 < /dev/null &
+touch logs/setup.alive
+{env}setsid nohup bash -c "(while [ ! -f logs/setup.rc ] && kill -0 \$\$ 2>/dev/null; do touch logs/setup.alive; sleep 20; done) & bash -l setup.sh > logs/setup.log 2>&1; echo \$? > logs/setup.rc" > /dev/null 2>&1 < /dev/null &
 echo started""",
     # first line: setup.sh's exit code, or "-" while it runs (or "lost" if it died without one);
     # then the log's last lines, with download progress bars (\r) split into lines
@@ -495,7 +501,11 @@ def check_cluster(cluster: Cluster) -> tuple[bool, str]:
     folder = cluster.sh(cluster.folder)
     script = (f"cd {folder} 2>/dev/null || {{ echo nofolder; exit 0; }}; "
               "[ -f submit.sh ] && [ -f transcribe.sbatch ] && [ -f transcribe.py ] || { echo noscripts; exit 0; }; "
-              "command -v sbatch > /dev/null || { echo noslurm; exit 0; }; echo ok")
+              "command -v sbatch > /dev/null || { echo noslurm; exit 0; }; "
+              # setup.sh still going (heartbeat), or not run through yet: no env or no model
+              + _RUNNING + " && { echo settingup; exit 0; }; "
+              + f"[ -x {cluster.sh(cluster.env) if cluster.env else '\"$HOME\"/.conda/envs/whisper'}/bin/python ] "
+              "&& [ -f models/ivrit-large-v3/model.bin ] || { echo nomodel; exit 0; }; echo ok")
     try:
         proc = _ssh(cluster, script)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -509,4 +519,7 @@ def check_cluster(cluster: Cluster) -> tuple[bool, str]:
         "noscripts": (False, f"Connected, but {cluster.folder} is missing submit.sh, transcribe.sbatch or "
                              "transcribe.py. Press Set up cluster."),
         "noslurm": (False, "Connected, but sbatch isn't found there: is this a Slurm login node?"),
+        "settingup": (False, "Connected. Set up cluster is still running there (the model download takes "
+                             "10-30 min); check again in a few minutes."),
+        "nomodel": (False, "Connected, but the Whisper env or model isn't there yet. Press Set up cluster."),
     }.get(answer[0], (False, f"Unexpected answer: {proc.stdout.strip()[-300:]}"))
