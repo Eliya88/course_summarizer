@@ -1,0 +1,24 @@
+#!/bin/zsh
+# Course Summarizer.app's executable: runs the shared Qt app (app.py) from the app's own clone of the
+# repo, with its own Python env. Both live in ~/Library/Application Support/CourseSummarizer and are
+# kept up to date by the app itself (Settings > Updates), so this bundle never needs rebuilding.
+#
+# Python is started through Contents/MacOS/python, a link to the env's Python: started from inside the
+# bundle, macOS treats it as this app (its name, icon and menu bar entry), not as "Python".
+SUPPORT="$HOME/Library/Application Support/CourseSummarizer"
+REPO="$SUPPORT/repo"
+VENV="$SUPPORT/venv"
+
+export COURSE_SUMMARIZER_DATA="$SUPPORT/output"     # settings, caches, the cost log
+export COURSE_SUMMARIZER_PYTHON="$VENV/bin/python"  # where an update installs packages
+export MPLCONFIGDIR="$SUPPORT/mpl"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.local/bin"
+site=("$VENV"/lib/python3.*/site-packages(N))
+export PYTHONPATH="${site[1]}"
+
+if [[ ! -f "$REPO/app.py" || ! -x "$VENV/bin/python" || -z "${site[1]}" ]]; then
+  osascript -e 'display alert "Course Summarizer isn'"'"'t set up" message "Run macos_app/build.sh from the project once."'
+  exit 1
+fi
+cd "$REPO" || exit 1
+exec "${0:A:h}/python" app.py

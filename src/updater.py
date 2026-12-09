@@ -246,15 +246,27 @@ def update_source(step: Callable[[str], None]) -> None:
 
 
 def _python(exe: str) -> str:
-    """python.exe in place of pythonw.exe (Course Summarizer.bat starts the app with pythonw), for pip."""
+    """python.exe in place of pythonw.exe (Course Summarizer.bat starts the app with pythonw), for pip.
+    The Mac app runs Python through a link inside its bundle; its launcher names the real venv's Python
+    in COURSE_SUMMARIZER_PYTHON, which is where packages must go."""
+    import os
+    if os.environ.get("COURSE_SUMMARIZER_PYTHON"):
+        return os.environ["COURSE_SUMMARIZER_PYTHON"]
     p = Path(exe)
     console = p.with_name("python.exe")
     return str(console) if p.name.lower() == "pythonw.exe" and console.exists() else exe
 
 
-def restart_from_source() -> None:
-    """Starts the app again from the checkout, on its own, so it outlives this process."""
+def restart_from_source(hidden: bool = False) -> None:
+    """Starts the app again from the checkout, on its own, so it outlives this process. `hidden`: the Mac
+    app comes back in the menu bar only (an automatic update while its window was closed)."""
+    import os
     import sys
     from .paths import REPO
+    if sys.platform == "darwin":
+        env = {**os.environ, "COURSE_SUMMARIZER_START_HIDDEN": "1" if hidden else ""}
+        subprocess.Popen([sys.executable, str(REPO / "app.py")], cwd=REPO, env=env, start_new_session=True,
+                         close_fds=True)
+        return
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen([sys.executable, str(REPO / "app.py")], cwd=REPO, creationflags=flags, close_fds=True)

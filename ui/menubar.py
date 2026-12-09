@@ -1,0 +1,101 @@
+"""The menu bar icon on a Mac: the app keeps running there when its window is closed.
+
+The menu shows what's going on (a summary's progress, a transcription, an update), opens the window
+at any page, and quits. The window and the menu are one app: the same process and the same state."""
+from __future__ import annotations
+
+from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QAction, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+
+
+def cap_icon() -> QIcon:
+    """A graduation cap, drawn as a template image so macOS tints it like the other menu bar icons."""
+    pm = QPixmap(44, 44)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(Qt.black)
+    board = QPainterPath()  # the flat top, seen at an angle
+    board.moveTo(QPointF(22, 7))
+    board.lineTo(QPointF(42, 16))
+    board.lineTo(QPointF(22, 25))
+    board.lineTo(QPointF(2, 16))
+    board.closeSubpath()
+    p.drawPath(board)
+    cap = QPainterPath()  # the cap under it
+    cap.moveTo(QPointF(11, 21))
+    cap.lineTo(QPointF(11, 30))
+    cap.cubicTo(QPointF(16, 36), QPointF(28, 36), QPointF(33, 30))
+    cap.lineTo(QPointF(33, 21))
+    cap.lineTo(QPointF(22, 26))
+    cap.closeSubpath()
+    p.drawPath(cap)
+    p.drawRect(QRectF(37.5, 17, 2.5, 13))  # the tassel's cord
+    p.drawEllipse(QPointF(38.75, 32), 2.6, 2.6)
+    p.end()
+    icon = QIcon(pm)
+    icon.setIsMask(True)
+    return icon
+
+
+class MenuBar(QObject):
+    PAGES = (("summarize", "Summarize…"), ("transcribe", "Transcribe…"), ("costs", "Costs"), ("settings", "Settings…"))
+
+    def __init__(self, window) -> None:
+        super().__init__(window)
+        self.win = window
+        self.tray = QSystemTrayIcon(cap_icon(), window)
+        self.tray.setToolTip("Course Summarizer")
+        menu = QMenu()
+        self.status = menu.addAction("Ready")
+        self.status.setEnabled(False)
+        self.update_action = menu.addAction("Install the update now", self._install_update)
+        self.update_action.setVisible(False)
+        menu.addSeparator()
+        menu.addAction("Open Course Summarizer", lambda: window.show_page(None))
+        for key, title in self.PAGES:
+            menu.addAction(title, lambda k=key: window.show_page(k))
+        menu.addSeparator()
+        quit_action = QAction("Quit Course Summarizer", menu)
+        quit_action.triggered.connect(window.quit_from_menu)
+        menu.addAction(quit_action)
+        self.menu = menu
+        self.tray.setContextMenu(menu)
+        self.tray.show()
+        window.updates.changed.connect(self.refresh)
+        self.timer = QTimer(self)
+        self.timer.setInterval(1000)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start()
+        self.refresh()
+
+    def _install_update(self) -> None:
+        if not self.win.updates.busy():
+            self.win.updates.apply()
+
+    def status_text(self) -> str:
+        """One line: what the app is doing now."""
+        pages, updates = self.win.pages, self.win.updates
+        summary = pages.get("summarize")
+        if updates.state == "updating":
+            return f"Updating: {updates.step}"
+        if summary is not None and summary.busy():
+            tracker = getattr(summary, "tracker", None)
+            pct = int(tracker.value() * 100) if tracker else 0
+            what = f"  ·  {tracker.label}" if tracker and tracker.label else ""
+            return f"Summarizing {pct}%{what}"
+        transcribe = pages.get("transcribe")
+        if transcribe is not None and transcribe.busy():
+            return "Transcribing on the cluster…"
+        if updates.has_update:
+            return f"Update available: {len(updates.changes)} new changes"
+        return "Ready"
+
+    def refresh(self) -> None:
+        text = self.status_text()
+        self.status.setText(text)
+        self.tray.setToolTip(f"Course Summarizer  ·  {text}")
+        self.update_action.setVisible(self.win.updates.has_update and self.win.updates.state != "updating")
+        self.update_action.setEnabled(not self.win.updates.busy())

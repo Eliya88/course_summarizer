@@ -10,10 +10,11 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QWidget
 
 from src import __version__, build_info, updater
+from src import settings
 from src.paths import FROZEN
 
 from .state import in_thread
-from .widgets import Card, button, label, row
+from .widgets import Card, ToggleRow, button, label, row
 
 FIRST_CHECK_MS = 20_000
 EVERY_MS = 3 * 3600 * 1000
@@ -77,6 +78,23 @@ class Updates(QObject):
             return
         self.result = result
         self._set(result.state)
+        if result.state == "available" and self.automatic:
+            self._install_when_idle()
+
+    @property
+    def automatic(self) -> bool:
+        """Install updates as soon as nothing is running (Settings > Updates); on by default."""
+        return bool(settings.get("auto_update", True))
+
+    def _install_when_idle(self) -> None:
+        if self.state != "available" or not self.automatic:
+            return
+        if self.busy():  # a summary or a transcription is running: try again in a minute
+            QTimer.singleShot(60_000, self._install_when_idle)
+            return
+        # Read back after the restart, for the "what changed" notification.
+        settings.save(updated_with=[c.title for c in self.changes][:5])
+        self.apply()
 
     def apply(self) -> None:
         if self.state not in ("available", "failed") or not self.result or self.busy():
@@ -121,7 +139,8 @@ class Updates(QObject):
             return
         self._set_step("Restarting…")
         try:
-            updater.restart_from_source()
+            updater.restart_from_source(hidden=not any(w.isVisible() for w in QApplication.topLevelWidgets()
+                                                       if w.isWindow() and w.windowTitle()))
         except OSError as e:
             self._fail(f"Updated, but couldn't restart: {e}. Start the app again yourself.")
             return
@@ -204,6 +223,12 @@ class UpdatesCard(Card):
         self.status = label("", wrap=True)
         self.when = label("", tone="muted")
         self.body.addLayout(row(self.check_btn, self.status, None, self.when))
+        self.auto = ToggleRow("Install updates automatically",
+                              "When something new is merged into master, the app installs it by itself as soon as "
+                              "no summary or transcription is running, and tells you what changed.",
+                              updates.automatic)
+        self.auto.toggle.toggled.connect(lambda on: (settings.save(auto_update=on), on and updates.check()))
+        self.body.addWidget(self.auto)
         updates.changed.connect(self.refresh)
         in_thread(build_info.describe, self._show_version)
         self.refresh()
@@ -243,6 +268,7 @@ def nav_badge() -> QWidget:
 
 def quit_app(window: QWidget) -> bool:
     """Closes the window (which asks first if a run is going) and quits."""
+    window.quitting = True  # on a Mac, closing the window would otherwise only hide it
     if window.close():
         QApplication.quit()
         return True
