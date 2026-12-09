@@ -2,12 +2,10 @@
 transcript joins them and whether they're summarized already), exercises, transcripts and past exams.
 
 It finds them the way main.py does (src/config.py), but never converts a PowerPoint deck: a deck that hasn't
-been turned into a PDF yet simply isn't summarized yet. Nothing here prints or calls Claude.
+been turned into a PDF yet simply isn't summarized yet. Nothing here calls Claude.
 """
 from __future__ import annotations
 
-import contextlib
-import io
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
@@ -93,8 +91,9 @@ def scan_course(folder: Path, model: str = DEFAULT_MODEL, instructions: str = ""
     course = CourseConfig(course_name=course_dir.name, root_dir=course_dir, lectures_dir=lectures_dir,
                           exercises_dir=exercises_dir, output_dir=output_dir, units=units, model=model,
                           exams_dir=_find_subdir(course_dir, _EXAM_DIR_NAMES), instructions=instructions.strip())
-    with contextlib.redirect_stdout(io.StringIO()):  # it says which transcripts match no lecture
-        scan.transcripts = attach_transcripts(course)
+    # It prints a line for a transcript that matches no lecture, which the app doesn't show. (Not
+    # redirect_stdout: that swaps sys.stdout for every thread, and the app scans in the background.)
+    scan.transcripts = attach_transcripts(course)
     scan.exams = len(course.exam_paths())
 
     for unit, number in zip(course.units, lecture_numbers(course.units)):

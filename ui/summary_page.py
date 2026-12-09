@@ -11,11 +11,13 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QVBoxLayout,
 
 from src import api_key, settings
 from src.paths import FROZEN, REPO, data_dir, is_mac, open_path, reveal, summary_command
+from src.course_scan import scan_course
 from src.progress import Progress
 
 from . import theme
+from .chapter_list import ChapterList
 from .costs_page import money
-from .state import AppState
+from .state import AppState, in_thread
 from .widgets import (Card, CourseCombo, PathField, RunPanel, Segmented, ToggleRow, button, field, info_badge,
                       label, row)
 
@@ -118,6 +120,8 @@ class SummaryPage(QWidget):
         cp.setSpacing(12)
         cp.addLayout(field("Course", row(self.course, button("Check folders", on_click=self._check_folders)),
                            HELP["course"]))
+        self.course_info = label("", "hint", wrap=True)  # what the course folder holds (src/course_scan.py)
+        cp.addWidget(self.course_info)
         self.lectures = QLineEdit(self.saved.get("lectures", ""))
         self.lectures.setPlaceholderText("All — or 3, 3-5, 3-")
         self.lectures.setMaximumWidth(220)
@@ -139,6 +143,8 @@ class SummaryPage(QWidget):
         bp.addLayout(field("Focus PDF", self.focus, HELP["focus"]))
         source.body.addWidget(self.book_panel)
         lay.addWidget(source)
+        self.chapter_list = ChapterList(self.lectures)
+        lay.addWidget(self.chapter_list)
 
         options = Card("Options")
         saved_model = settings.get("model") or MODELS[0][1]
@@ -193,11 +199,51 @@ class SummaryPage(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(150)
         self.timer.timeout.connect(self._tick)
+        self._scans = 0  # the newest scan's number: an older one finishing late is dropped
+        self.scan_timer = QTimer(self)  # typing a course name rescans once the typing stops
+        self.scan_timer.setSingleShot(True)
+        self.scan_timer.setInterval(300)
+        self.scan_timer.timeout.connect(self._rescan)
+        self.course.currentTextChanged.connect(lambda _: self.scan_timer.start())
+        state.base_changed.connect(lambda _: self.scan_timer.start())
+        self.instructions.editingFinished.connect(self._rescan)
+        self.exercises.toggle.toggled.connect(self.chapter_list.set_exercises)
         self._sync_mode(self.mode.value())
         self._model_changed(self.model.value())
 
     # -- form ---------------------------------------------------------------------------------------------
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self._rescan()  # files may have come or gone while the app was elsewhere
+
+    def _rescan(self) -> None:
+        """Reads the chosen course folder in the background and shows what it holds."""
+        if self.proc:  # the list is the run's progress; scan again when it ends
+            return
+        self._scans += 1
+        number, name = self._scans, self.course.currentText().strip()
+        folder = Path(self.state.base, name) if self.state.base and name else None
+        if not folder or not folder.is_dir():
+            self.course_info.setText("")
+            self.chapter_list.set_scan(None)
+            return
+        model, extra = self.model.value(), self.instructions.text()
+
+        def done(scan) -> None:
+            if number != self._scans or self.proc:
+                return
+            if isinstance(scan, Exception):
+                self.course_info.setText(f"Couldn't read the course folder: {scan}")
+                self.chapter_list.set_scan(None)
+                return
+            self.course_info.setText(scan.summary() if scan.lectures or scan.exercises else
+                                     "No lectures here yet: put the slides in its Lectures folder.")
+            self.chapter_list.set_scan(scan)
+
+        in_thread(lambda: scan_course(folder, model, extra), done)
+
     def _sync_mode(self, mode: str) -> None:
+        self.chapter_list.setVisible(mode == "course")
         self.course_panel.setVisible(mode == "course")
         self.book_panel.setVisible(mode == "book")
         self.combine_btn.setVisible(mode == "course")
@@ -206,6 +252,7 @@ class SummaryPage(QWidget):
     def _model_changed(self, model: str) -> None:
         settings.save(model=model)
         self.model_note.setText(next(note for _, mid, note in MODELS if mid == model))
+        self._rescan()  # what's summarized already depends on the model
 
     def _toggle_advanced(self) -> None:
         self.advanced.setVisible(not self.advanced.isVisible())
@@ -305,6 +352,7 @@ class SummaryPage(QWidget):
         self.folder_btn.hide()
         self.panel.running(True)
         self.combine_btn.setEnabled(False)
+        self.chapter_list.set_running(True)
         self.panel.set_status("Running", "accent")
 
         cmd = summary_command()
@@ -355,6 +403,7 @@ class SummaryPage(QWidget):
     def _tick(self) -> None:
         if self.proc:
             self.panel.set_progress(self.tracker.value(), self.tracker.label)
+            self.chapter_list.show_progress(self.tracker.chapters)
             self.panel.set_status(f"Running  ·  {self._elapsed()}", "accent")
 
     def _finished(self, code: int, status) -> None:
@@ -367,6 +416,9 @@ class SummaryPage(QWidget):
         self.proc = None
         self.panel.running(False)
         self.combine_btn.setEnabled(True)
+        self.chapter_list.show_progress(self.tracker.chapters)
+        self.chapter_list.set_running(False)
+        self._rescan()  # what's summarized now
         log_path().write_text("".join(self.output), encoding="utf-8")
         took = self._elapsed()
         if code == 0 and status == QProcess.NormalExit:
