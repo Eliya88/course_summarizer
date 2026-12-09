@@ -1,6 +1,7 @@
 """The Summarize page: pick a course or a book's chapters and options, run main.py, follow its progress."""
 from __future__ import annotations
 
+import json
 import re
 import time
 from pathlib import Path
@@ -13,6 +14,7 @@ from src.paths import FROZEN, REPO, data_dir, is_mac, open_path, reveal, summary
 from src.progress import Progress
 
 from . import theme
+from .costs_page import money
 from .state import AppState
 from .widgets import (Card, CourseCombo, PathField, RunPanel, Segmented, ToggleRow, button, field, info_badge,
                       label, row)
@@ -275,6 +277,8 @@ class SummaryPage(QWidget):
         self.buffer = b""
         self.pdf_path: str | None = None
         self.stopped = False
+        self.cost = 0.0
+        self.panel.cost.setText("")
         self.tracker = Progress(with_tests="--with-tests" in args, unit="Chapter" if "--book" in args else "Lecture")
         self.started = time.monotonic()
         self.open_btn.hide()
@@ -309,12 +313,20 @@ class SummaryPage(QWidget):
         *lines, self.buffer = self.buffer.split(b"\n")
         for raw in lines:
             line = raw.decode("utf-8", "replace").rstrip("\r") + "\n"
-            if line.startswith("@@USAGE@@"):  # running cost for the macOS app; the total is printed at the end
+            if line.startswith("@@USAGE@@"):  # the run's cost so far, after every Claude call: not for the log
+                self._usage(line)
                 continue
             self.output.append(line)
             if m := OUTPUT_RE.match(line):
                 self.pdf_path = m.group(1)
             self.tracker.feed(line)
+
+    def _usage(self, line: str) -> None:
+        try:
+            self.cost = float(json.loads(line[len("@@USAGE@@"):])["cost_usd"])
+        except (ValueError, KeyError, TypeError):
+            return
+        self.panel.cost.setText(f"Cost so far: {money(self.cost)}")
 
     def _elapsed(self) -> str:
         s = int(time.monotonic() - self.started)
@@ -347,7 +359,10 @@ class SummaryPage(QWidget):
                     open_path(self.pdf_path)
             if skipped := next((ln.strip() for ln in self.output if ln.startswith(SKIPPED)), None):
                 self.panel.banner.show_message("info", skipped)
-            self.state.notify("Summary ready", Path(self.pdf_path).name if self.pdf_path else "Done")
+            what = Path(self.pdf_path).name if self.pdf_path else "Done"
+            self.state.notify("Summary ready", f"{what}  ·  cost {money(self.cost)}" if self.cost else what)
+            if self.cost:
+                self.panel.cost.setText(f"Cost: {money(self.cost)}")
         elif self.stopped:
             self.panel.set_progress(None, "Stopped")
             self.panel.set_status("Stopped", "muted")
