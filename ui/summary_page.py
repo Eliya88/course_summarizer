@@ -1,9 +1,7 @@
 """The Summarize page: pick a course or a book's chapters and options, run main.py, follow its progress."""
 from __future__ import annotations
 
-import os
 import re
-import subprocess
 import time
 from pathlib import Path
 
@@ -11,7 +9,7 @@ from PySide6.QtCore import QProcess, QProcessEnvironment, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from src import api_key, settings
-from src.paths import FROZEN, REPO, data_dir, summary_command
+from src.paths import FROZEN, REPO, data_dir, is_mac, open_path, reveal, summary_command
 from src.progress import Progress
 
 from . import theme
@@ -63,7 +61,7 @@ class WelcomeCard(Card):
         self.state = state
         self.key_title = label("1   Your Anthropic API key", "big")
         self.body.addWidget(self.key_title)
-        self.body.addWidget(label("It's saved in Windows Credential Manager, not in a file.", "hint", wrap=True))
+        self.body.addWidget(label(f"It's saved in {api_key.STORE_NAME}, not in a file.", "hint", wrap=True))
         self.body.addLayout(row(button("Open Settings", on_click=lambda: state.navigate.emit("settings")), None))
         self.body.addSpacing(6)
         self.folder_title = label("2   Your courses folder", "big")
@@ -344,7 +342,7 @@ class SummaryPage(QWidget):
                 self.open_btn.show()
                 self.folder_btn.show()
                 if self.open_when_ready.isChecked():
-                    os.startfile(self.pdf_path)
+                    open_path(self.pdf_path)
             if skipped := next((ln.strip() for ln in self.output if ln.startswith(SKIPPED)), None):
                 self.panel.banner.show_message("info", skipped)
             self.state.notify("Summary ready", Path(self.pdf_path).name if self.pdf_path else "Done")
@@ -355,17 +353,17 @@ class SummaryPage(QWidget):
             self.panel.set_progress(None, "Failed", "failed")
             self.panel.set_status("Failed", "danger")
             tail = "".join(self.output[-8:]).strip() or f"Exit code {code}"
-            self._error(f"The run failed:\n{tail}", [("Show full log", lambda: os.startfile(log_path())),
+            self._error(f"The run failed:\n{tail}", [("Show full log", lambda: open_path(log_path())),
                                                      ("Copy", lambda: QApplication.clipboard().setText(tail))])
             self.state.notify("Summary failed", tail.splitlines()[-1][:120])
 
     def _open(self) -> None:
         if self.pdf_path and Path(self.pdf_path).exists():
-            os.startfile(self.pdf_path)
+            open_path(self.pdf_path)
 
     def _reveal(self) -> None:
         if self.pdf_path:
-            subprocess.Popen(["explorer", "/select,", os.path.normpath(self.pdf_path)])
+            reveal(self.pdf_path)
 
     def stop(self) -> None:
         if self.proc:

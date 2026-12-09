@@ -1,6 +1,7 @@
 """The caches that make a rebuild fast must not change what it draws."""
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -115,3 +116,9 @@ def test_a_formula_is_drawn_exactly_as_before_the_cache(math_cache):
 
     path, w, h = pdf_builder._render_math_image(latex)
     assert path.read_bytes() == before.getvalue() and Image.open(path).size == (w, h)
+
+
+@pytest.mark.skipif(sys.platform not in ("win32", "darwin"), reason="the app ships for Windows and Mac")
+def test_the_fallback_font_is_found_on_this_system():
+    """Without it Greek letters (σ, β) drop out of the PDF."""
+    assert pdf_builder.FALLBACK_FONT_PATH.exists() and pdf_builder.FALLBACK_BOLD_PATH.exists()

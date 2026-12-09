@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from src import __version__, api_key, settings, updater
-from src.paths import FROZEN, data_dir
+from src.paths import FROZEN, data_dir, is_mac, open_path
 from src.transcribe import CONNECTION, JOBS, Cluster, check_cluster, missing_tools, set_up_cluster
 
 from . import theme
@@ -48,7 +48,7 @@ class SettingsPage(QWidget):
         self.key_remove = button("Remove", on_click=self._remove_key)
         key.body.addLayout(row(self.key, self.key_save, self.key_test, self.key_remove))
         link = label(f'Keys are made at <a href="{KEYS_URL}">console.anthropic.com</a>. The app keeps yours in '
-                     "Windows Credential Manager.", "hint", wrap=True)
+                     f"{api_key.STORE_NAME}.", "hint", wrap=True)
         link.setOpenExternalLinks(True)
         key.body.addWidget(link)
         self.key_result = label(wrap=True)
@@ -67,7 +67,8 @@ class SettingsPage(QWidget):
         lay.addWidget(folder)
 
         # Appearance
-        look = Card("Appearance", None, "Light or dark colors. System follows the Windows setting.")
+        look = Card("Appearance", None, "Light or dark colors. System follows the "
+                                 f"{'macOS' if is_mac() else 'Windows'} setting.")
         self.theme = Segmented([("System", "system"), ("Light", "light"), ("Dark", "dark")],
                                settings.get("theme", "system"))
         self.theme.changed.connect(self._set_theme)
@@ -116,8 +117,8 @@ class SettingsPage(QWidget):
         self.install_btn.hide()
         self.release: updater.Release | None = None
         about.body.addLayout(row(self.update_btn, self.install_btn,
-                                 button("Open data folder", on_click=lambda: os.startfile(data_dir())),
-                                 button("Project page", "link", lambda: os.startfile(REPO_URL)), None))
+                                 button("Open data folder", on_click=lambda: open_path(data_dir())),
+                                 button("Project page", "link", lambda: open_path(REPO_URL)), None))
         self.update_result = label(wrap=True)
         self.update_result.setOpenExternalLinks(True)
         about.body.addWidget(self.update_result)
@@ -305,7 +306,12 @@ class SettingsPage(QWidget):
             except OSError as e:
                 self.update_result.setText(f"Couldn't start the installer: {e}")
                 return
-            self.update_result.setText("Installing… the app will close and open again.")
+            if is_mac():
+                # The .dmg is open in Finder: the user drags the new app over the old one.
+                self.update_result.setText("Drag Course Summarizer onto Applications and choose Replace, "
+                                           "then open it again.")
+            else:
+                self.update_result.setText("Installing… the app will close and open again.")
             # If the window won't close (a run started meanwhile), the installer closes it itself.
             if win.close():
                 QApplication.quit()

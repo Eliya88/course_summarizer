@@ -16,6 +16,7 @@ import hashlib
 import io
 import os
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -42,8 +43,13 @@ IMAGE_SETTINGS.compression_level = 3
 FONT_FAMILY = "PlaypenHebrew"
 FONT_PATH = resource("assets/fonts/PlaypenSansHebrew.ttf")
 FALLBACK_FAMILY = "Fallback"
-FALLBACK_FONT_PATH = Path("C:/Windows/Fonts/arial.ttf")
-FALLBACK_BOLD_PATH = Path("C:/Windows/Fonts/arialbd.ttf")
+# Arial, for the letters the main font lacks (Greek, some symbols): where each system keeps it.
+if sys.platform == "darwin":
+    FALLBACK_FONT_PATH = Path("/System/Library/Fonts/Supplemental/Arial.ttf")
+    FALLBACK_BOLD_PATH = Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf")
+else:
+    FALLBACK_FONT_PATH = Path("C:/Windows/Fonts/arial.ttf")
+    FALLBACK_BOLD_PATH = Path("C:/Windows/Fonts/arialbd.ttf")
 
 INK_COLOR = (43, 38, 38)          # body text - warm near-black
 HEADING_COLOR = (172, 74, 39)     # burnt-orange marker color for headings

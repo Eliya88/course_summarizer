@@ -1,6 +1,7 @@
 """Finds the newest release on GitHub, downloads its installer and runs it.
 
-The installer runs silently (a progress window, no questions), closes the app if
+On a Mac the "installer" is the release's .dmg: it is opened in Finder and the
+user drags the app onto Applications. On Windows the installer runs silently (a progress window, no questions), closes the app if
 it is still open, and starts the new version when it's done (see the [Run]
 entry in packaging/installer.iss). Settings and the API key live outside the
 program folder, so they carry over.
@@ -11,6 +12,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from dataclasses import dataclass
@@ -43,11 +45,18 @@ def version_tuple(tag: str) -> tuple[int, ...]:
         return ()
 
 
-def parse_release(data: dict) -> Release:
+def _is_installer(name: str, platform: str) -> bool:
+    """CourseSummarizer-Setup-X.Y.Z.exe for Windows, CourseSummarizer-X.Y.Z-mac.dmg for a Mac."""
+    if platform == "darwin":
+        return name.startswith("CourseSummarizer-") and name.endswith("-mac.dmg")
+    return name.startswith("CourseSummarizer-Setup-") and name.endswith(".exe")
+
+
+def parse_release(data: dict, platform: str = sys.platform) -> Release:
     release = Release(data.get("tag_name", ""), data.get("html_url", REPO_URL + "/releases"))
     for asset in data.get("assets", []):
         name = asset.get("name", "")
-        if name.startswith("CourseSummarizer-Setup-") and name.endswith(".exe"):
+        if _is_installer(name, platform):
             digest = asset.get("digest") or ""
             release.installer_url = asset.get("browser_download_url", "")
             release.installer_name = name
@@ -97,7 +106,11 @@ def download_installer(release: Release, progress: Optional[Callable[[int, int],
 
 
 def run_installer(path: Path) -> None:
-    """Starts the installer on its own, so it keeps going after the app quits."""
+    """Starts the installer on its own, so it keeps going after the app quits.
+    On a Mac it opens the downloaded .dmg in Finder."""
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)], close_fds=True)
+        return
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
                      creationflags=flags, close_fds=True)

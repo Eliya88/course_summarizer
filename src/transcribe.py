@@ -19,6 +19,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -238,7 +239,7 @@ def missing_tools() -> list[str]:
     out = []
     if not shutil.which("ssh"):
         out.append("Windows' OpenSSH client isn't installed: Settings > System > Optional features > "
-                   "add \"OpenSSH Client\".")
+                   "add \"OpenSSH Client\"." if sys.platform == "win32" else "ssh isn't installed.")
     exe = ffmpeg_exe()
     if not (Path(exe).is_file() or shutil.which(exe)):
         out.append("ffmpeg wasn't found.")
