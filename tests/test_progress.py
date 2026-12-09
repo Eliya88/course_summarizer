@@ -48,3 +48,14 @@ def test_cached_part_jumps_to_that_parts_end():
     p.feed("[1]   Part 1/2: using cached result")
     size = 1 - app.SETUP - app.PDF
     assert abs(p.value() - (app.SETUP + size / 2)) < 1e-9
+
+
+def test_each_chapter_keeps_its_name_step_and_end():
+    p = app.Progress(with_tests=False)
+    for line in ("Course: NLP  |  model: claude-haiku-5-5  |  units: 2",
+                 "[1] [pipeline] Processing unit 'L1 - Intro'", "[2] [pipeline] Using cached result for unit 'L2'",
+                 "[1]   Part 1/2: pages 1-10", "[2] [pipeline] Finished unit 'L2'", "[1]   Planning content boundaries..."):
+        p.feed(line)
+    one, two = p.chapters[1], p.chapters[2]
+    assert (one.name, one.label, one.done) == ("L1 - Intro", "Planning topics", False)
+    assert (two.name, two.label, two.done) == ("L2", "Done", True)
