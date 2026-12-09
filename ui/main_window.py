@@ -198,6 +198,7 @@ class MainWindow(QMainWindow):
             from . import macos
             macos.show_in_dock(True)
             macos.bring_to_front()
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -296,7 +297,9 @@ def launch() -> None:
             from . import macos
             macos.show_in_dock(False)
         else:
-            win.show_page(None)
+            # Once the event loop runs: shown before macOS has finished launching the app, the window
+            # comes up minimized.
+            QTimer.singleShot(0, lambda: win.show_page(None))
         # Opening the app again (Finder, Spotlight) while it runs brings its window back.
         app.applicationStateChanged.connect(
             lambda st: st == Qt.ApplicationActive and not win.isVisible() and not win.menubar.menu.isVisible()
