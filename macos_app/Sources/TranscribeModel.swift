@@ -76,7 +76,7 @@ final class TranscribeModel: ObservableObject {
         runCLI(["config"], busyAs: nil) { tag, json in
             guard tag == "CONFIG", let d = json as? [String: Any] else { return }
             self.apply(d)
-            if self.host.isEmpty, let guess = self.sshHosts.first(where: { $0.contains("bgu") || $0.contains("slurm") }) {
+            if self.host.isEmpty, let guess = self.sshHosts.first(where: { $0.contains("slurm") || $0.contains("cluster") || $0.contains("login") }) {
                 self.host = guess
             }
         } onExit: { _ in next?() }

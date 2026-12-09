@@ -165,7 +165,7 @@ CLUSTER_FILES = ("submit.sh", "transcribe.sbatch", "transcribe.py", "setup.sh")
 # window doesn't stop the ~3 GB model download; the window just watches its log.
 # `[s]etup` keeps pgrep from matching the command that runs pgrep.
 # "Is setup.sh running?" is read off a heartbeat file the setup touches every 20 s, not pgrep:
-# a cluster address can hand each connection to a different login node (slurm.bgu.ac.il does),
+# a cluster address can hand each connection to a different login node (many university clusters do),
 # and pgrep only sees the node it runs on, while the home folder is shared by all of them.
 # Run from the cluster folder.
 # No braces here: the SETUP scripts below go through str.format().
