@@ -16,7 +16,7 @@ final class UpdateModel: ObservableObject {
     }
 
     enum State: Equatable {
-        case idle, checking, upToDate, available, updating, failed(String)
+        case idle, checking, upToDate, localBuild, available, updating, failed(String)
     }
 
     @Published var state: State = .idle
@@ -56,9 +56,11 @@ final class UpdateModel: ObservableObject {
         log = []
         var found: [Change] = []
         var upToDate = false
+        var local = false
         run(["check", builtCommit]) { tag, value in
             switch tag {
             case "UPTODATE": upToDate = true
+            case "LOCAL": local = true
             case "COMMIT":
                 let p = value.split(separator: "|", maxSplits: 3).map(String.init)
                 if p.count == 4 { found.append(Change(id: p[0], author: p[1], when: p[2], title: p[3])) }
@@ -73,7 +75,7 @@ final class UpdateModel: ObservableObject {
                 return
             }
             self.changes = found
-            self.state = (upToDate || found.isEmpty) ? .upToDate : .available
+            self.state = local ? .localBuild : (upToDate || found.isEmpty) ? .upToDate : .available
         }
     }
 
@@ -228,6 +230,7 @@ struct UpdateSettings: View {
                 switch up.state {
                 case .checking: ProgressView().controlSize(.small)
                 case .upToDate: Label("מעודכן ✓", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                case .localBuild: Text("גרסה מקומית שעוד לא בגיטהאב — אין מה לעדכן").font(.caption).foregroundStyle(.secondary)
                 case .available: Text("יש עדכון — ראה למעלה").font(.caption).foregroundStyle(.blue)
                 case .failed(let m): Text(m).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 default: EmptyView()

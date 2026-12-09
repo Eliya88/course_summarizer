@@ -36,6 +36,16 @@ check)
   git -C "$REPO" fetch -q origin "$BRANCH"
   remote=$(git -C "$REPO" rev-parse "origin/$BRANCH")
   echo "@@REMOTE@@ $remote"
+  # A build from a commit this clone hasn't seen (e.g. a branch, before it's merged): fetch that commit.
+  # If GitHub doesn't have it either, it's a local build: never offer to "update" away from it,
+  # since that could be a step back.
+  if [ -n "$built" ] && ! git -C "$REPO" cat-file -e "$built^{commit}" 2>/dev/null; then
+    git -C "$REPO" fetch -q origin "$built" 2>/dev/null || true
+    if ! git -C "$REPO" cat-file -e "$built^{commit}" 2>/dev/null; then
+      echo "@@LOCAL@@"
+      exit 0
+    fi
+  fi
   # Up to date when the build already has master's commit (it may even be ahead of it,
   # e.g. built from a branch that isn't merged yet).
   if [ -n "$built" ] && git -C "$REPO" cat-file -e "$built^{commit}" 2>/dev/null \
