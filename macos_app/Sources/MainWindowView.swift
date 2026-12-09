@@ -68,6 +68,7 @@ struct SummarizeScreen: View {
 struct ControlsColumn: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
+        UpdateBanner()
         switch model.env {
         case .checking, .missing, .installing:
             EnvInstallingView()
