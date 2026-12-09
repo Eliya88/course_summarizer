@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QFileDialog, QGridLayout, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
 from src import api_key, settings, updater
-from src.paths import data_dir
+from src.paths import data_dir, is_mac, open_path
 from src.transcribe import CONNECTION, JOBS, Cluster, check_cluster, missing_tools, set_up_cluster
 
 from . import theme
@@ -49,7 +49,7 @@ class SettingsPage(QWidget):
         self.key_remove = button("Remove", on_click=self._remove_key)
         key.body.addLayout(row(self.key, self.key_save, self.key_test, self.key_remove))
         link = label(f'Keys are made at <a href="{KEYS_URL}">console.anthropic.com</a>. The app keeps yours in '
-                     "Windows Credential Manager.", "hint", wrap=True)
+                     f"{api_key.STORE_NAME}.", "hint", wrap=True)
         link.setOpenExternalLinks(True)
         key.body.addWidget(link)
         self.key_result = label(wrap=True)
@@ -68,7 +68,8 @@ class SettingsPage(QWidget):
         lay.addWidget(folder)
 
         # Appearance
-        look = Card("Appearance", None, "Light or dark colors. System follows the Windows setting.")
+        look = Card("Appearance", None, "Light or dark colors. System follows the "
+                                 f"{'macOS' if is_mac() else 'Windows'} setting.")
         self.theme = Segmented([("System", "system"), ("Light", "light"), ("Dark", "dark")],
                                settings.get("theme", "system"))
         self.theme.changed.connect(self._set_theme)
@@ -113,8 +114,8 @@ class SettingsPage(QWidget):
         updates = getattr(state, "updates", None) or Updates(auto=False)
         lay.addWidget(UpdatesCard(updates))
         about = Card("About")
-        about.body.addLayout(row(button("Open data folder", on_click=lambda: os.startfile(data_dir())),
-                                 button("Project page", "link", lambda: os.startfile(REPO_URL)), None))
+        about.body.addLayout(row(button("Open data folder", on_click=lambda: open_path(data_dir())),
+                                 button("Project page", "link", lambda: open_path(REPO_URL)), None))
         lay.addWidget(about)
         lay.addStretch(1)
 

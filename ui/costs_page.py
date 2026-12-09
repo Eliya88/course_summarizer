@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -66,7 +67,9 @@ def by_course(runs: list[dict]) -> list[CourseCost]:
     for r in sorted(runs, key=lambda r: r.get("date", ""), reverse=True):
         # Folders are case-insensitive on Windows and (usually) on a Mac.
         key = os.path.normpath(r.get("course_dir") or r.get("course") or "?").casefold()
-        course = courses.setdefault(key, CourseCost(r.get("course_dir", ""), r.get("course") or Path(key).name))
+        # the folder's own name, whichever system wrote the path (C:\\...\\NLP or /Users/.../NLP)
+        name = r.get("course") or re.split(r"[\\/]", (r.get("course_dir") or "?").rstrip("\\/"))[-1]
+        course = courses.setdefault(key, CourseCost(r.get("course_dir", ""), name))
         course.runs.append(r)
     return sorted(courses.values(), key=lambda c: c.total, reverse=True)
 
