@@ -45,20 +45,22 @@ folder (`%LOCALAPPDATA%\Programs\Course Summarizer`), which takes the same argum
 
 ## Project layout and working together
 
-One branch, `master`, holds everything, so a change to the engine reaches both apps at once:
+One branch, `master`, holds everything, and there is one app: the Qt interface in `ui/`, the same on
+Windows and on a Mac. A change made once reaches both of you.
 
-| Folder | What it is | Who mainly works on it |
-|---|---|---|
-| `src/`, `main.py`, `transcribe_cli.py`, `cluster/` | The engine: summaries, transcription, costs. Shared by both apps. | both |
-| `ui/`, `app.py`, `packaging/` | The Qt desktop app (Windows installer) | Eliya |
-| `macos_app/` | The native macOS menu bar app (SwiftUI) | Omer |
+| Folder | What it is |
+|---|---|
+| `src/`, `main.py`, `transcribe_cli.py`, `cluster/` | The engine: summaries, transcription, costs |
+| `ui/`, `app.py` | The app's interface, on both systems (`ui/menubar.py`, `ui/macos.py`: the Mac's menu bar icon) |
+| `packaging/` | The Windows installer |
+| `macos_app/` | The Mac app bundle and its setup (`build.sh`) |
 
 To change something: make a branch from `master` (`feat/...` or `fix/...`), push it, and open a pull
 request into `master` for the other one to look at. Before merging, run the tests (`pytest`; the
-Qt widget tests need PySide6). A change in `src/` must keep working for both apps: the Qt app reads
-main.py's output in `ui/summary_page.py` and `src/progress.py`, the Mac app in
-`macos_app/Sources/AppModel.swift`, so a new or renamed progress line needs both updated. Lines that
-start with `@@` are machine-readable markers for the Mac app.
+Qt widget tests need PySide6). Keep `ui/` cross-platform: no Windows-only calls there
+(use `src/paths.py` `open_path`/`reveal`), and every icon needs its Mac twin in `ui/theme.py`
+(`tests/test_widgets.py` checks it). Lines main.py prints that start with `@@` are machine-readable
+markers (the running cost) that the app reads.
 
 ## How it works
 
@@ -97,33 +99,29 @@ unit's source filenames + modified-times, so re-running after editing one
 config or adding one new lecture doesn't re-call the API for units that
 didn't change. Use `--no-cache` to force a full re-run.
 
-## macOS menu bar app
+## Mac
 
-`macos_app/` holds a native macOS app (SwiftUI) that wraps the same `main.py`:
-it lives in the menu bar, and opening it from Spotlight/Finder shows a full
-window. Drag a course folder onto it, pick options (lecture range, Combine,
-exercises, past-exam pages, model), and it runs in the background with live
-progress and cost, a notification when the PDF is ready, a cost history per
-course folder, and the API key kept in the macOS Keychain.
+On a Mac it's the same app as on Windows, plus a graduation-cap icon in the menu bar: the menu shows
+what's running (a summary's progress, a transcription, an update) and opens any page. Closing the
+window leaves the app running there; it has a Dock icon only while the window is open.
 
 ```
-./macos_app/build.sh            # builds and installs /Applications/Course Summarizer.app
+./macos_app/build.sh            # sets it up and installs /Applications/Course Summarizer.app
 ```
 
-Needs the Xcode Command Line Tools. The app ships its own copy of `main.py`
-+ `src/`; on first launch it creates a private Python env in
-`~/Library/Application Support/CourseSummarizer/venv` (with `uv` if
-installed, else `python3 -m venv`; PySide6, used only by the Qt app, is
-skipped). Caches and the cost log (`usage_log.jsonl`) live there under
-`output/` (via `COURSE_SUMMARIZER_DATA`), and the final PDF is still copied
-into the course folder. Re-run `build.sh` after changing the Python code.
-PowerPoint lectures are converted with PowerPoint for Mac, Keynote or
-LibreOffice, whichever is installed. The window's Transcribe tab runs the same
-cluster transcription as the Qt app (through `transcribe_cli.py`): pick the ssh
-host from `~/.ssh/config`, press Set up cluster once, then Transcribe. Only the
-VPN is needed - jobs are submitted with `sbatch` from the login node, no
-`sinteractive`. New transcripts go into the course's existing transcripts
-folder when it has one.
+The bundle holds only Python itself (as its main program: macOS shows a menu bar icon only for the
+program it launched, so a script that starts a Python elsewhere would get no icon). It runs `app.py`
+from the app's own clone of the repo in
+`~/Library/Application Support/CourseSummarizer/repo`, with a Python env next to it (`uv` if
+installed, else `python3 -m venv`). Settings, caches and the cost log live in `output/` there.
+Updates come from master: when something new is merged, the Mac app pulls it and restarts as soon
+as no summary or transcription is running, then says what changed (Settings > Updates can switch that
+to asking first; on Windows and in a source checkout it's the other way round: off unless turned on).
+The bundle itself doesn't change on an update, so macOS keeps treating it as the same app. The API key
+is kept in the login Keychain, saved and read through `/usr/bin/security`, so no version of the app
+gets a password prompt for it, while other apps still have to ask before reading it.
+PowerPoint lectures are converted with Keynote, PowerPoint for Mac or
+LibreOffice, whichever is installed.
 
 ## Run from source
 

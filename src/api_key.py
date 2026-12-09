@@ -11,6 +11,19 @@ SERVICE, USERNAME = "Course Summarizer", "ANTHROPIC_API_KEY"
 STORE_NAME = "the macOS Keychain" if sys.platform == "darwin" else "Windows Credential Manager"
 
 
+# On a Mac the key goes into the login Keychain through /usr/bin/security, and is read back through it
+# too. The Keychain trusts the program that saved an item; with keyring that would be the app, and every
+# rebuild of the app looks like a new program to it: a password prompt each time. /usr/bin/security never
+# changes, so there's no prompt, and other apps still have to ask before they can read the key.
+MAC = sys.platform == "darwin"
+SECURITY = "/usr/bin/security"
+
+
+def _security(*args: str, stdin: str | None = None):
+    import subprocess
+    return subprocess.run([SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=30)
+
+
 def _keyring():
     try:
         import keyring
@@ -21,6 +34,12 @@ def _keyring():
 
 def stored() -> str:
     """The key saved in the app, or ""."""
+    if MAC:
+        try:
+            proc = _security("find-generic-password", "-s", SERVICE, "-a", USERNAME, "-w")
+        except Exception:  # noqa: BLE001 - no security tool, a locked keychain
+            return ""
+        return proc.stdout.strip() if proc.returncode == 0 else ""
     kr = _keyring()
     try:
         return (kr.get_password(SERVICE, USERNAME) or "").strip() if kr else ""
@@ -33,6 +52,16 @@ def get() -> str:
 
 
 def save(key: str) -> None:
+    if MAC:
+        key = key.strip()
+        if not key.replace("-", "").replace("_", "").isalnum():
+            raise RuntimeError("That doesn't look like an Anthropic API key.")
+        delete()
+        # `security -i` reads the command from stdin, so the key never shows in the process list.
+        proc = _security("-i", stdin=f'add-generic-password -U -s "{SERVICE}" -a "{USERNAME}" -w "{key}"\n')
+        if proc.returncode or stored() != key:
+            raise RuntimeError(f"Couldn't save the key in the Keychain: {(proc.stderr or proc.stdout).strip()}")
+        return
     kr = _keyring()
     if kr is None:
         raise RuntimeError("Can't save the key: the keyring package is missing.")
@@ -40,6 +69,12 @@ def save(key: str) -> None:
 
 
 def delete() -> None:
+    if MAC:
+        try:
+            _security("delete-generic-password", "-s", SERVICE, "-a", USERNAME)
+        except Exception:  # noqa: BLE001 - nothing saved
+            pass
+        return
     kr = _keyring()
     try:
         if kr:

@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QHBoxLayout, 
                                QPushButton, QScrollArea, QStackedWidget, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 from src import __version__, build_info, settings
-from src.paths import FROZEN, resource
+from src.paths import FROZEN, is_mac, resource
 
 from . import theme
 from .costs_page import CostsPage
@@ -65,7 +65,18 @@ class MainWindow(QMainWindow):
             self.stack.addWidget(self._frame(page))
 
         self.tray: QSystemTrayIcon | None = None
+        self.quitting = False  # set when the app is really quitting, not just the window closing
+        # On a Mac the app lives in the menu bar (ui/menubar.py): closing the window hides it.
+        self.menubar = None
+        if is_mac() and QSystemTrayIcon.isSystemTrayAvailable():
+            from .menubar import MenuBar
+            self.menubar = MenuBar(self)
+            self.tray = self.menubar.tray
+            self.tray.messageClicked.connect(lambda: self.show_page(None))
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self._run_current)
+        if changed := settings.get("updated_with"):  # an automatic update just restarted the app
+            settings.save(updated_with=None)
+            QTimer.singleShot(1500, lambda: self.notify("Course Summarizer was updated", "  ·  ".join(changed[:3])))
         self._restore()
         self.go(settings.get("page", "summarize"))
 
@@ -179,6 +190,22 @@ class MainWindow(QMainWindow):
         return chip
 
     # -- behavior -----------------------------------------------------------------------------------------
+    def show_page(self, name: str | None) -> None:
+        """Opens the window (from the menu bar) at `name`, or at the page it was on."""
+        if name:
+            self.go(name)
+        if self.menubar:
+            from . import macos
+            macos.show_in_dock(True)
+            macos.bring_to_front()
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def quit_from_menu(self) -> None:
+        quit_app(self)
+
     def go(self, name: str) -> None:
         if name not in self.pages:
             name = "summarize"
@@ -210,7 +237,8 @@ class MainWindow(QMainWindow):
             self.tray.messageClicked.connect(lambda: (self.showNormal(), self.activateWindow()))
         self.tray.show()
         self.tray.showMessage(title, text, QSystemTrayIcon.Information, 8000)
-        QTimer.singleShot(15000, self.tray.hide)
+        if not self.menubar:  # the Mac's menu bar icon stays; Windows' notification icon goes again
+            QTimer.singleShot(15000, self.tray.hide)
 
     def _restore(self) -> None:
         geometry = settings.get("geometry")
@@ -220,9 +248,18 @@ class MainWindow(QMainWindow):
             self.move(screen.center() - self.rect().center())
 
     def closeEvent(self, event) -> None:
+        if self.menubar and not self.quitting:
+            # Mac: the window goes away, the app (and any run) carries on in the menu bar.
+            settings.save(geometry=bytes(self.saveGeometry().toBase64()).decode())
+            event.ignore()
+            self.hide()
+            from . import macos
+            macos.show_in_dock(False)
+            return
         if any(p.busy() for p in self.pages.values()) and QMessageBox.question(
                 self, "Course Summarizer", "A run is in progress. Stop it and quit?") != QMessageBox.Yes:
             event.ignore()
+            self.quitting = False
             return
         for p in self.pages.values():
             p.shutdown()
@@ -253,5 +290,20 @@ def launch() -> None:
     app.styleHints().colorSchemeChanged.connect(lambda _: theme.apply(app, settings.get("theme", "system")))
     os.environ.setdefault("PYTHONUTF8", "1")
     win = MainWindow()
-    win.show()
+    if win.menubar:
+        # A menu bar app: it keeps running with no window open. Started hidden after an update.
+        app.setQuitOnLastWindowClosed(False)
+        if os.environ.pop("COURSE_SUMMARIZER_START_HIDDEN", ""):
+            from . import macos
+            macos.show_in_dock(False)
+        else:
+            # Once the event loop runs: shown before macOS has finished launching the app, the window
+            # comes up minimized.
+            QTimer.singleShot(0, lambda: win.show_page(None))
+        # Opening the app again (Finder, Spotlight) while it runs brings its window back.
+        app.applicationStateChanged.connect(
+            lambda st: st == Qt.ApplicationActive and not win.isVisible() and not win.menubar.menu.isVisible()
+            and win.show_page(None))
+    else:
+        win.show()
     sys.exit(app.exec())

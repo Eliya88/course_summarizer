@@ -222,6 +222,13 @@ def ago(iso: str, now: Optional[float] = None) -> str:
     return "just now"
 
 
+def mac_app_clone() -> bool:
+    """True in the Mac app (Course Summarizer.app), whose launcher sets COURSE_SUMMARIZER_PYTHON: its
+    checkout is the app's own clone in Application Support, not someone's working copy."""
+    import os
+    return bool(os.environ.get("COURSE_SUMMARIZER_PYTHON"))
+
+
 def update_source(step: Callable[[str], None]) -> None:
     """A source checkout's "Update now": git pull --ff-only on master, then pip install -r requirements.txt.
     Raises with git's or pip's own words when a step fails; the checkout is left as git left it."""
@@ -235,7 +242,17 @@ def update_source(step: Callable[[str], None]) -> None:
 
     branch = git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
     if branch != BRANCH:
-        raise RuntimeError(f"This checkout is on branch {branch or '(none)'}. Switch to {BRANCH} to update it.")
+        # The Mac app's own clone, on a branch whose work is all in master by now (a test build from a
+        # feature branch that got merged), moves onto master. A working checkout is never switched:
+        # a new branch with no commits yet is "in master" too.
+        if not mac_app_clone():
+            raise RuntimeError(f"This checkout is on branch {branch or '(none)'}. Switch to {BRANCH} to update it.")
+        check(git("fetch", "origin", BRANCH, timeout=300), "git fetch")
+        if git("merge-base", "--is-ancestor", "HEAD", f"origin/{BRANCH}").returncode:
+            raise RuntimeError(f"This checkout is on branch {branch or '(none)'}. Switch to {BRANCH} to update it.")
+        step(f"Moving from {branch} to {BRANCH}")
+        check(git("checkout", "-B", BRANCH, f"origin/{BRANCH}"), "git checkout")
+        check(git("branch", f"--set-upstream-to=origin/{BRANCH}"), "git branch")
     step("Pulling master from GitHub")
     check(git("pull", "--ff-only", "origin", BRANCH, timeout=300), "git pull")
     step("Updating the Python packages")
@@ -246,15 +263,36 @@ def update_source(step: Callable[[str], None]) -> None:
 
 
 def _python(exe: str) -> str:
-    """python.exe in place of pythonw.exe (Course Summarizer.bat starts the app with pythonw), for pip."""
+    """python.exe in place of pythonw.exe (Course Summarizer.bat starts the app with pythonw), for pip.
+    The Mac app runs Python through a link inside its bundle; its launcher names the real venv's Python
+    in COURSE_SUMMARIZER_PYTHON, which is where packages must go."""
+    import os
+    if os.environ.get("COURSE_SUMMARIZER_PYTHON"):
+        return os.environ["COURSE_SUMMARIZER_PYTHON"]
     p = Path(exe)
     console = p.with_name("python.exe")
     return str(console) if p.name.lower() == "pythonw.exe" and console.exists() else exe
 
 
-def restart_from_source() -> None:
-    """Starts the app again from the checkout, on its own, so it outlives this process."""
+def restart_from_source(hidden: bool = False) -> None:
+    """Starts the app again from the checkout, on its own, so it outlives this process. `hidden`: the Mac
+    app comes back in the menu bar only (an automatic update while its window was closed)."""
+    import os
     import sys
     from .paths import REPO
+    if sys.platform == "darwin":
+        bundle = Path(sys.executable).parents[2]
+        if bundle.suffix == ".app":
+            # Through LaunchServices, as at login: macOS shows the menu bar icon only for an app it
+            # launched itself. The new copy waits for this one to quit, so there's never two icons.
+            env_args = ["--env", "COURSE_SUMMARIZER_START_HIDDEN=1"] if hidden else []
+            subprocess.Popen(["/bin/sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; shift; exec "$@"',
+                              "restart", str(os.getpid()), "/usr/bin/open", "-n", *env_args, str(bundle)],
+                             start_new_session=True, close_fds=True)
+            return
+        env = {**os.environ, "COURSE_SUMMARIZER_START_HIDDEN": "1" if hidden else ""}
+        subprocess.Popen([sys.executable, str(REPO / "app.py")], cwd=REPO, env=env, start_new_session=True,
+                         close_fds=True)
+        return
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen([sys.executable, str(REPO / "app.py")], cwd=REPO, creationflags=flags, close_fds=True)

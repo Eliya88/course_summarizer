@@ -1,5 +1,6 @@
 import json
 import os
+import re
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -10,7 +11,7 @@ from ui.costs_page import by_course, money, read_log, totals  # noqa: E402
 
 
 def _run(course_dir: str, date: str, cost: float, status: str = "done", course: str | None = None, **extra) -> dict:
-    return {"date": date, "course": course or os.path.basename(course_dir), "course_dir": course_dir,
+    return {"date": date, "course": course or re.split(r"[\\/]", course_dir)[-1], "course_dir": course_dir,
             "model": "claude-haiku-5-5", "status": status, "duration_s": 75, "pdf": None, "calls": 3,
             "input_tokens": 1000, "output_tokens": 500, "cache_write_tokens": 0, "cache_read_tokens": 0,
             "cost_usd": cost, "units": {"L1 - Intro": cost}, **extra}

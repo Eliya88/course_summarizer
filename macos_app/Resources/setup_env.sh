@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Creates the app's private Python env. Args: <support dir> <requirements.txt>
+# Creates or updates the Mac app's private Python env. Args: <support dir> <requirements.txt>
+# Includes PySide6 (the shared Qt interface) and pip (the app's own updates install with it).
 set -e
 SUPPORT="$1"; REQ="$2"; VENV="$SUPPORT/venv"
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.cargo/bin:/usr/bin:/bin:$PATH"
@@ -7,8 +8,7 @@ mkdir -p "$SUPPORT"
 if command -v uv >/dev/null 2>&1; then
   echo "Using uv: $(command -v uv)"
   uv venv --allow-existing --python 3.12 "$VENV" || uv venv --allow-existing "$VENV"
-  grep -v -i "^pyside6" "$REQ" > "$SUPPORT/requirements-mac.txt"
-  VIRTUAL_ENV="$VENV" uv pip install -r "$SUPPORT/requirements-mac.txt"
+  VIRTUAL_ENV="$VENV" uv pip install -q pip -r "$REQ"
 else
   PY=""
   for c in python3.13 python3.12 python3.11 python3; do
@@ -16,9 +16,8 @@ else
   done
   [ -z "$PY" ] && { echo "Error: no Python 3.10+ found. Install it with: brew install python@3.12"; exit 1; }
   echo "Using $PY"
-  "$PY" -m venv "$VENV"
-  "$VENV/bin/python" -m pip install --upgrade pip
-  grep -v -i "^pyside6" "$REQ" > "$SUPPORT/requirements-mac.txt"
-  "$VENV/bin/python" -m pip install -r "$SUPPORT/requirements-mac.txt"
+  [ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV"
+  "$VENV/bin/python" -m pip install -q --upgrade pip
+  "$VENV/bin/python" -m pip install -q -r "$REQ"
 fi
 echo "Environment ready."
