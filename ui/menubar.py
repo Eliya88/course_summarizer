@@ -46,6 +46,8 @@ class MenuBar(QObject):
     def __init__(self, window) -> None:
         super().__init__(window)
         self.win = window
+        from . import macos
+        macos.prefer_menu_bar_spot()  # before the icon exists: macOS reads it when placing the icon
         self.tray = QSystemTrayIcon(cap_icon(), window)
         self.tray.setToolTip("Course Summarizer")
         menu = QMenu()

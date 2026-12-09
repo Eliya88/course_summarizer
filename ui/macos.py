@@ -48,3 +48,23 @@ def bring_to_front() -> None:
     app = _app()
     if app:
         _send(app, b"activateIgnoringOtherApps:", True, argtypes=(ctypes.c_bool,), restype=None)
+
+
+def _nsstring(text: str):
+    lib = _runtime()
+    return _send(lib.objc_getClass(b"NSString"), b"stringWithUTF8String:", text.encode(),
+                 argtypes=(ctypes.c_char_p,))
+
+
+def prefer_menu_bar_spot(points_from_right: float = 260.0, item: str = "Item-0") -> None:
+    """Puts a new menu bar icon on the right, by the clock. macOS places a new app's icon left of all
+    the others, where the menus of the app in front cover it on a smaller screen. Only a first default:
+    once the user moves it (Cmd-drag), macOS keeps their spot under the same key, and this leaves it be."""
+    lib = _runtime()
+    if not lib:
+        return
+    defaults = _send(lib.objc_getClass(b"NSUserDefaults"), b"standardUserDefaults")
+    key = _nsstring(f"NSStatusItem Preferred Position {item}")
+    if not _send(defaults, b"objectForKey:", key, argtypes=(ctypes.c_void_p,)):
+        _send(defaults, b"setDouble:forKey:", points_from_right, key,
+              argtypes=(ctypes.c_double, ctypes.c_void_p), restype=None)
