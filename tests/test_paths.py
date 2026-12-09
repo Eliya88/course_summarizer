@@ -7,6 +7,7 @@ def test_data_dir_is_output_from_source_and_local_appdata_when_installed(monkeyp
     monkeypatch.delenv("COURSE_SUMMARIZER_DATA", raising=False)
     assert paths.data_dir() == paths.REPO / "output"
     monkeypatch.setattr(paths, "FROZEN", True)
+    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert paths.data_dir() == tmp_path / "Course Summarizer" and (tmp_path / "Course Summarizer").is_dir()
 

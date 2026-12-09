@@ -19,7 +19,7 @@ def test_parse_release_picks_the_installer_and_its_checksum():
         "tag_name": "v1.1.4", "html_url": "https://github.com/x/releases/tag/v1.1.4",
         "assets": [{"name": "notes.txt", "browser_download_url": "u0"},
                    {"name": "CourseSummarizer-Setup-1.1.4.exe", "browser_download_url": "u1",
-                    "size": 102045265, "digest": "sha256:abc"}]})
+                    "size": 102045265, "digest": "sha256:abc"}]}, "win32")
     assert (r.version, r.installer_url, r.size, r.sha256) == ("1.1.4", "u1", 102045265, "abc")
     assert updater.parse_release({"tag_name": "v2.0.0"}).installer_url == ""
 
