@@ -36,7 +36,7 @@ One branch, `master`, holds everything, so a change to the engine reaches both a
 | Folder | What it is | Who mainly works on it |
 |---|---|---|
 | `src/`, `main.py`, `transcribe_cli.py`, `cluster/` | The engine: summaries, transcription, costs. Shared by both apps. | both |
-| `ui/`, `app.py`, `packaging/` | The Qt desktop app (Windows installer, and a Mac `.dmg` of the same app) | Eliya |
+| `ui/`, `app.py`, `packaging/` | The Qt desktop app (Windows installer) | Eliya |
 | `macos_app/` | The native macOS menu bar app (SwiftUI) | Omer |
 
 To change something: make a branch from `master` (`feat/...` or `fix/...`), push it, and open a pull
@@ -45,23 +45,6 @@ Qt widget tests need PySide6). A change in `src/` must keep working for both app
 main.py's output in `ui/summary_page.py` and `src/progress.py`, the Mac app in
 `macos_app/Sources/AppModel.swift`, so a new or renamed progress line needs both updated. Lines that
 start with `@@` are machine-readable markers for the Mac app.
-
-## Install (Mac)
-
-For Macs with Apple Silicon (M1 or later), macOS 12 or newer.
-
-1. Download `CourseSummarizer-<version>-mac.dmg` from the
-   [latest release](https://github.com/Eliya88/course_summarizer/releases/latest), open it and drag
-   **Course Summarizer** onto **Applications**.
-2. The app isn't signed by Apple yet, so macOS blocks it the first time. Right-click it in Applications
-   and choose **Open**, then **Open** again. On macOS 15 or newer: try to open it once, then go to
-   System Settings > Privacy & Security and click **Open Anyway**. You only do this once.
-3. The first run asks for the same two things as on Windows. The API key is kept in the macOS Keychain.
-
-Lectures saved as PowerPoint need [LibreOffice](https://www.libreoffice.org) to be read on a Mac (or save
-them as PDF). Settings, caches and logs are kept in `~/Library/Application Support/Course Summarizer`.
-Settings > About > Install update downloads the new version's disk image and opens it: drag the app onto
-Applications again and choose Replace.
 
 ## How it works
 
@@ -150,9 +133,7 @@ From source, settings, caches and logs stay in the repo's `output/` folder (whic
 To build the installer: `powershell -ExecutionPolicy Bypass -File packaging\build.ps1`
 (needs Inno Setup 6: `winget install JRSoftware.InnoSetup`). It writes
 `dist\CourseSummarizer-Setup-<version>.exe`. Pushing a tag like `v1.0.1` (matching
-`__version__` in `src/__init__.py`) builds it on GitHub and attaches it to a release, along with the Mac
-disk image. To build that one on a Mac: `bash packaging/build_mac.sh` (writes
-`dist/CourseSummarizer-<version>-mac.dmg`).
+`__version__` in `src/__init__.py`) builds it on GitHub and attaches it to a release.
 
 ## Usage
 
@@ -370,9 +351,6 @@ silently reusing stale output.
 `assets/fonts/PlaypenSansHebrew.ttf` (OFL-licensed, from Google Fonts) is
 embedded directly - it's the only font used, for both Hebrew and any inline
 English/Latin terms, so mixed-language lines render consistently.
-
-On a Mac the app's icons come from `assets/fonts/MaterialIcons-subset.ttf`, the 16 icons it uses cut from
-Google's Material Icons (Apache 2.0, `assets/fonts/MaterialIcons-LICENSE.txt`).
 
 ## Adding a new course
 

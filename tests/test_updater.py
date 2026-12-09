@@ -19,30 +19,9 @@ def test_parse_release_picks_the_installer_and_its_checksum():
         "tag_name": "v1.1.4", "html_url": "https://github.com/x/releases/tag/v1.1.4",
         "assets": [{"name": "notes.txt", "browser_download_url": "u0"},
                    {"name": "CourseSummarizer-Setup-1.1.4.exe", "browser_download_url": "u1",
-                    "size": 102045265, "digest": "sha256:abc"}]}, "win32")
+                    "size": 102045265, "digest": "sha256:abc"}]})
     assert (r.version, r.installer_url, r.size, r.sha256) == ("1.1.4", "u1", 102045265, "abc")
     assert updater.parse_release({"tag_name": "v2.0.0"}).installer_url == ""
-
-
-def test_each_system_gets_its_own_download():
-    data = {"tag_name": "v1.3.0", "assets": [
-        {"name": "CourseSummarizer-Setup-1.3.0.exe", "browser_download_url": "win", "size": 1},
-        {"name": "CourseSummarizer-1.3.0-mac.dmg", "browser_download_url": "mac", "size": 2,
-         "digest": "sha256:def"}]}
-    assert updater.parse_release(data, "win32").installer_url == "win"
-    mac = updater.parse_release(data, "darwin")
-    assert (mac.installer_url, mac.installer_name, mac.size, mac.sha256) == (
-        "mac", "CourseSummarizer-1.3.0-mac.dmg", 2, "def")
-    # A release from before the Mac build has nothing for a Mac: no Install update button.
-    assert updater.parse_release({"tag_name": "v1.2.3", "assets": data["assets"][:1]}, "darwin").installer_url == ""
-
-
-def test_on_a_mac_the_dmg_is_opened_in_finder(monkeypatch, tmp_path):
-    calls = []
-    monkeypatch.setattr(updater.sys, "platform", "darwin")
-    monkeypatch.setattr(updater.subprocess, "Popen", lambda args, **kw: calls.append(args))
-    updater.run_installer(tmp_path / "CourseSummarizer-1.3.0-mac.dmg")
-    assert calls == [["open", str(tmp_path / "CourseSummarizer-1.3.0-mac.dmg")]]
 
 
 def test_version_tuple_orders_releases():

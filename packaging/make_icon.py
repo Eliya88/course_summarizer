@@ -1,4 +1,4 @@
-"""Draws the app icon: assets/icon/app.ico (every Windows size), app.icns (the Mac's) and app.png.
+"""Draws the app icon: assets/icon/app.ico (every Windows size) and app.png.
 
 Run from the repo root: python packaging/make_icon.py
 """
@@ -66,5 +66,4 @@ if __name__ == "__main__":
     img.resize((256, 256), Image.LANCZOS).save(OUT / "app.png")
     img.resize((256, 256), Image.LANCZOS).save(OUT / "app.ico", sizes=[(16, 16), (20, 20), (24, 24), (32, 32), (40, 40),
                                                                         (48, 48), (64, 64), (128, 128), (256, 256)])
-    img.save(OUT / "app.icns")  # Pillow writes every Mac size from the 1024px drawing
-    print("Wrote", OUT / "app.ico", "and", OUT / "app.icns")
+    print("Wrote", OUT / "app.ico")

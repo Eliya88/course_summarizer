@@ -3,7 +3,6 @@ the user picks one in Settings. Widgets style themselves through Qt properties
 (role=, kind=, card=, tone=, banner=) rather than their own colors."""
 from __future__ import annotations
 
-import sys
 import tempfile
 from pathlib import Path
 from string import Template
@@ -30,39 +29,6 @@ DARK = dict(
 T: dict[str, str] = dict(LIGHT)  # the palette in use; custom-painted widgets read it
 DARK_MODE = False
 ICON_FONTS = ["Segoe Fluent Icons", "Segoe MDL2 Assets"]
-# A Mac has no Segoe icon font: the same icons come from a bundled cut of Google's Material Icons
-# (Apache 2.0, assets/fonts/MaterialIcons-LICENSE.txt), keyed by the Segoe code the UI asks for.
-MATERIAL_FONT = "assets/fonts/MaterialIcons-subset.ttf"
-SEGOE_TO_MATERIAL = {
-    "": "",  # document: description
-    "": "",  # microphone: mic
-    "": "",  # settings
-    "": "",  # folder
-    "": "",  # folder open
-    "": "",  # chevron down: expand_more
-    "": "",  # chevron up: expand_less
-    "": "",  # open file: open_in_new
-    "": "",  # refresh
-    "": "",  # info
-    "": "",  # check
-    "": "",  # warning
-    "": "",  # error
-    "": "",  # cancel: close
-    "": "",  # play: play_arrow
-    "": "",  # stop
-}
-_material_family: list[str] = []
-
-
-def _icon_font(code: str) -> tuple[list[str], str]:
-    """The font families and character to draw `code` (a Segoe icon) with on this system."""
-    if sys.platform == "win32":
-        return ICON_FONTS, code
-    if not _material_family:
-        from src.paths import resource
-        fid = QFontDatabase.addApplicationFont(str(resource(MATERIAL_FONT)))
-        _material_family.extend(QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else ["Material Icons"])
-    return _material_family, SEGOE_TO_MATERIAL.get(code, code)
 
 
 class _Notifier(QObject):
@@ -210,14 +176,12 @@ def apply(app, mode: str = "system") -> None:
 
 
 def glyph(code: str, color: str | None = None, size: int = 16) -> QIcon:
-    """An icon drawn from the Windows icon font (Segoe Fluent Icons on Windows 11), or its Material
-    twin on a Mac."""
+    """An icon drawn from the Windows icon font (Segoe Fluent Icons on Windows 11)."""
     ratio = 2
     pix = QPixmap(size * ratio, size * ratio)
     pix.fill(Qt.transparent)
-    families, code = _icon_font(code)
     font = QFont()
-    font.setFamilies(families)
+    font.setFamilies(ICON_FONTS)
     font.setPixelSize(int(size * ratio * 0.8))
     p = QPainter(pix)
     p.setRenderHint(QPainter.Antialiasing)
