@@ -62,6 +62,12 @@ Qt widget tests need PySide6). Keep `ui/` cross-platform: no Windows-only calls 
 (`tests/test_widgets.py` checks it). Lines main.py prints that start with `@@` are machine-readable
 markers (the running cost) that the app reads.
 
+**Languages.** The app speaks English or Hebrew (Settings → Language; Hebrew also flips the layout
+right to left). Every text in `ui/` goes through `t("English text")` from `ui/i18n.py`, and its Hebrew
+is in `ui/i18n_he.py`: add a line there for each new text (`tests/test_i18n.py` lists any that are
+missing). Status lines that come from the engine (`src/`) stay English in the code; `tx()` in
+`ui/i18n.py` translates the known ones for the screen.
+
 ## How it works
 
 For each **unit** (one lecture, or a group of lectures on one subject) it:

@@ -10,6 +10,8 @@ from PySide6.QtWidgets import QFileDialog, QWidget
 
 from src import settings
 
+from .i18n import t
+
 
 class AppState(QObject):
     base_changed = Signal(str)
@@ -34,7 +36,7 @@ class AppState(QObject):
             self.base_changed.emit(path)
 
     def choose_base(self, parent: QWidget) -> None:
-        path = QFileDialog.getExistingDirectory(parent, "Choose your courses folder", self._base)
+        path = QFileDialog.getExistingDirectory(parent, t("Choose your courses folder"), self._base)
         if path:
             self.set_base(path)
 

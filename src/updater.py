@@ -295,4 +295,8 @@ def restart_from_source(hidden: bool = False) -> None:
                          close_fds=True)
         return
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    from .paths import FROZEN
+    if FROZEN:  # the installed exe (a language change in Settings): just the exe again
+        subprocess.Popen([sys.executable], creationflags=flags, close_fds=True)
+        return
     subprocess.Popen([sys.executable, str(REPO / "app.py")], cwd=REPO, creationflags=flags, close_fds=True)
