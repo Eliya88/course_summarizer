@@ -271,6 +271,15 @@ def restart_from_source(hidden: bool = False) -> None:
     import sys
     from .paths import REPO
     if sys.platform == "darwin":
+        bundle = Path(sys.executable).parents[2]
+        if bundle.suffix == ".app":
+            # Through LaunchServices, as at login: macOS shows the menu bar icon only for an app it
+            # launched itself. The new copy waits for this one to quit, so there's never two icons.
+            env_args = ["--env", "COURSE_SUMMARIZER_START_HIDDEN=1"] if hidden else []
+            subprocess.Popen(["/bin/sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; shift; exec "$@"',
+                              "restart", str(os.getpid()), "/usr/bin/open", "-n", *env_args, str(bundle)],
+                             start_new_session=True, close_fds=True)
+            return
         env = {**os.environ, "COURSE_SUMMARIZER_START_HIDDEN": "1" if hidden else ""}
         subprocess.Popen([sys.executable, str(REPO / "app.py")], cwd=REPO, env=env, start_new_session=True,
                          close_fds=True)

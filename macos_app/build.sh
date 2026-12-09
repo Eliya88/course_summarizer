@@ -10,7 +10,9 @@
 #
 # The bundle's main program is a copy of the env's Python, signed with the bundle: macOS only shows a
 # menu bar icon for the program it launched, so it can't be a script that hands over to a Python
-# elsewhere. Resources/boot/sitecustomize.py makes that Python start app.py (see there).
+# elsewhere. Python's standard library is copied in too (Contents/lib), so the bundle doesn't depend on
+# where uv keeps its Pythons and works wherever it's moved. Resources/boot/sitecustomize.py, copied
+# into that library, makes this Python start app.py (see there).
 set -e
 HERE="${0:A:h}"; ROOT="${HERE:h}"
 SUPPORT="$HOME/Library/Application Support/CourseSummarizer"
@@ -32,16 +34,22 @@ SITE=("$VENV"/lib/python3.*/site-packages(N))
 [[ -n "${SITE[1]}" ]] || { echo "Error: no site-packages in $VENV"; exit 1; }
 
 echo "• bundle"
-rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/boot"
+rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/lib"
 cp "$HERE/Info.plist" "$APP/Contents/"
 cp "$ROOT/assets/icon/app.icns" "$APP/Contents/Resources/AppIcon.icns"
-cp "$HERE/Resources/boot/sitecustomize.py" "$APP/Contents/Resources/boot/"
 cp "$PYTHON" "$APP/Contents/MacOS/CourseSummarizer"
-# macOS starts the app with no arguments: this environment is how it finds its way to app.py.
+# Python finds this library next to its own program (Contents/MacOS/../lib), so it needs no PYTHONHOME.
+STDLIB="${PYTHON:h:h}/lib/${SITE[1]:h:t}"
+rsync -a --exclude __pycache__ --exclude site-packages --exclude test --exclude idlelib --exclude tkinter \
+      --exclude turtledemo --exclude ensurepip "$STDLIB" "$APP/Contents/lib/"
+mkdir -p "$APP/Contents/lib/${SITE[1]:h:t}/site-packages"
+cp "$HERE/Resources/boot/sitecustomize.py" "$APP/Contents/lib/${SITE[1]:h:t}/site-packages/"
+find "$APP/Contents/lib" -name "*.so" -exec codesign --force --sign - {} + >/dev/null 2>&1
+# macOS starts the app with no arguments: the flag tells sitecustomize to run app.py, and the env's
+# packages come from PYTHONPATH (also for main.py, which the app runs with this same Python).
 PB=/usr/libexec/PlistBuddy
 $PB -c "Add :LSEnvironment dict" \
-    -c "Add :LSEnvironment:PYTHONPATH string $INSTALLED/Contents/Resources/boot:${SITE[1]}" \
-    -c "Add :LSEnvironment:PYTHONHOME string ${PYTHON:h:h}" \
+    -c "Add :LSEnvironment:PYTHONPATH string ${SITE[1]}" \
     -c "Add :LSEnvironment:COURSE_SUMMARIZER_BOOT string 1" \
     -c "Add :LSEnvironment:PYTHONDONTWRITEBYTECODE string 1" "$APP/Contents/Info.plist"
 codesign --force --sign - "$APP"

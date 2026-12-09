@@ -2,10 +2,11 @@
 
 The bundle's main program is Python itself (a copy signed as part of the app; see build.sh), so
 the process macOS starts *is* the app: same name, same identity, and its menu bar icon is shown.
-macOS can't pass it a script to run, so Info.plist's LSEnvironment puts this folder on PYTHONPATH
-and sets COURSE_SUMMARIZER_BOOT; Python imports this file at startup, and only then (no script
-given, flag set) it runs app.py from the app's own clone of the repo. Every other Python run with
-the same PYTHONPATH (main.py, transcribe_cli.py, pip) finds the flag gone and does nothing here.
+macOS can't pass it a script to run, so build.sh puts this file in the bundle's own copy of
+Python's library (where Python imports it at startup) and Info.plist's LSEnvironment sets
+COURSE_SUMMARIZER_BOOT. Only with that flag and no script given does it run app.py from the app's own
+clone of the repo. Every other run of this Python (main.py, which the app starts with it) finds the
+flag gone and does nothing here.
 """
 import os
 import sys

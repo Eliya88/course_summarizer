@@ -53,7 +53,7 @@ Windows and on a Mac. A change made once reaches both of you.
 | `src/`, `main.py`, `transcribe_cli.py`, `cluster/` | The engine: summaries, transcription, costs |
 | `ui/`, `app.py` | The app's interface, on both systems (`ui/menubar.py`, `ui/macos.py`: the Mac's menu bar icon) |
 | `packaging/` | The Windows installer |
-| `macos_app/` | The Mac launcher bundle and its setup (`build.sh`) |
+| `macos_app/` | The Mac app bundle and its setup (`build.sh`) |
 
 To change something: make a branch from `master` (`feat/...` or `fix/...`), push it, and open a pull
 request into `master` for the other one to look at. Before merging, run the tests (`pytest`; the
@@ -109,7 +109,9 @@ window leaves the app running there; it has a Dock icon only while the window is
 ./macos_app/build.sh            # sets it up and installs /Applications/Course Summarizer.app
 ```
 
-The bundle is only a launcher: it runs `app.py` from the app's own clone of the repo in
+The bundle holds only Python itself (as its main program: macOS shows a menu bar icon only for the
+program it launched, so a script that starts a Python elsewhere would get no icon). It runs `app.py`
+from the app's own clone of the repo in
 `~/Library/Application Support/CourseSummarizer/repo`, with a Python env next to it (`uv` if
 installed, else `python3 -m venv`). Settings, caches and the cost log live in `output/` there.
 Updates come from master: when something new is merged, the app pulls it and restarts as soon as

@@ -10,11 +10,16 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 
 def cap_icon() -> QIcon:
-    """A graduation cap, drawn as a template image so macOS tints it like the other menu bar icons."""
-    pm = QPixmap(44, 44)
+    """A graduation cap, drawn as a template image so macOS tints it like the other menu bar icons.
+
+    Qt fits the image to the menu bar's height (20pt) and keeps its width, so it's cropped close
+    around the cap: the cap is then about 16pt tall, the size of the system's own icons."""
+    pm = QPixmap(48, 40)  # 2x pixels
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
+    p.translate(-1.2, -4.1)  # the drawing below spans x 2-42, y 7-35: centre it, 32px tall
+    p.scale(32 / 28, 32 / 28)
     p.setPen(Qt.NoPen)
     p.setBrush(Qt.black)
     board = QPainterPath()  # the flat top, seen at an angle
