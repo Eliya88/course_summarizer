@@ -49,6 +49,10 @@ HELP = {
     "keep": t("Carry the highlights and notes you made in the current summary PDF into the new one. "
             "Ones on text that changed can't be placed; they stay in a saved copy of the old PDF."),
     "open": t("Open the summary in your PDF reader as soon as it's ready."),
+    "add_to": t("Add the lectures or chapters you make now to a summary PDF made earlier, on this computer or "
+                "sent to you by someone else (made with this app). Its pages, highlights and notes stay as they "
+                "are; the new ones go before the back cover, with their entries added to its table of contents "
+                "and the page numbers carried on."),
     "instructions": t("Anything extra the summary should do, in your own words, "
                     "e.g. \"Explain unfamiliar words in a footnote\". Changing it makes every lecture again."),
     "rebuild": t("Lecture numbers to write again from scratch, e.g. 3 or 2,4. The rest come from what's saved, "
@@ -187,8 +191,17 @@ class SummaryPage(QWidget):
         self.open_when_ready = ToggleRow(t("Open the PDF when it's ready"), HELP["open"],
                                          bool(settings.get("open_when_ready")))
         self.open_when_ready.toggle.toggled.connect(lambda on: settings.save(open_when_ready=on))
-        for w in (self.exercises, self.tests, self.keep, self.open_when_ready):
+        self.add_to_toggle = ToggleRow(t("Add to an existing summary"), HELP["add_to"])
+        self.add_to_toggle.toggle.toggled.connect(self._add_to_toggled)
+        for w in (self.exercises, self.tests, self.keep, self.open_when_ready, self.add_to_toggle):
             options.body.addWidget(w)
+        self.add_to_panel = QWidget()
+        ap = QVBoxLayout(self.add_to_panel)
+        ap.setContentsMargins(0, 0, 0, 0)
+        self.add_to = PathField("pdf", t("The summary PDF to add to"), start=lambda: state.base)
+        ap.addLayout(field(t("Summary PDF"), self.add_to))
+        self.add_to_panel.hide()
+        options.body.addWidget(self.add_to_panel)
         self.adv_btn = button(t("Advanced options"), "link", self._toggle_advanced, icon="")
         options.body.addLayout(row(self.adv_btn, None))
         self.advanced = QWidget()
@@ -282,6 +295,12 @@ class SummaryPage(QWidget):
         self.model_note.setText(next(note for _, mid, note in MODELS if mid == model))
         self._rescan()  # what's summarized already depends on the model
 
+    def _add_to_toggled(self, on: bool) -> None:
+        """Adding keeps the PDF's own pages, so its highlights stay without carrying them over."""
+        self.add_to_panel.setVisible(on)
+        self.keep.setVisible(not on)
+        self.panel.run_btn.setText(t("Add to the summary") if on else t("Make summary"))
+
     def _toggle_advanced(self) -> None:
         self.advanced.setVisible(not self.advanced.isVisible())
         self.adv_btn.setIcon(theme.glyph("" if self.advanced.isVisible() else "", theme.T["accent"]))
@@ -341,7 +360,12 @@ class SummaryPage(QWidget):
             args += ["--instructions", self.instructions.text().strip()]
         if self.rebuild.text().strip() and not combine:
             args += ["--rebuild", self.rebuild.text().strip()]
-        if not self.keep.isChecked():
+        if self.add_to_toggle.isChecked() and not combine:
+            if not Path(self.add_to.text()).is_file():
+                self._error(t("Choose the summary PDF to add to."))
+                return None
+            args += ["--add-to", self.add_to.text()]
+        elif not self.keep.isChecked():
             args.append("--fresh-pdf")
         for toggle, flag in ((self.exercises, "--with-exercises"), (self.tests, "--with-tests"),
                              (self.no_cache, "--no-cache")):

@@ -75,6 +75,7 @@ class NotebookPDF(FPDF):
         self.chapter_start_page = None  # page number where that chapter starts
         self.home_link = None  # link id of the PDF's first page
         self.home_text = None  # that link's text: the course name
+        self.page_offset = 0  # added to the printed page number (new chapters added to an existing PDF)
 
     def add_page(self, *args, **kwargs) -> None:
         super().add_page(*args, **kwargs)
@@ -137,7 +138,7 @@ class NotebookPDF(FPDF):
         self.set_y(-12)
         self.set_font(FONT_FAMILY, size=9)
         self.set_text_color(*RULE_COLOR)
-        self.cell(0, 8, str(self.page_no()), align="C")
+        self.cell(0, 8, str(self.page_no() + self.page_offset), align="C")
 
 
 _FONT_WEIGHTS = {"": 420, "B": 750}
@@ -1015,7 +1016,8 @@ def _add_back_cover(pdf: FPDF, course_name: str = None) -> None:
 
 
 def build_pdf(sections: List[str], output_path: Path, course_name: str = None,
-              chapter_titles: Optional[List[str]] = None) -> Path:
+              chapter_titles: Optional[List[str]] = None, page_offset: int = 0,
+              back_cover: bool = True, chapter_starts: Optional[List[int]] = None) -> Path:
     """sections[0] is the cover page, the rest are one per unit. Each
     section starts on a new page. A yellow, notebook-ruled back cover is
     appended after the last section.
@@ -1023,10 +1025,15 @@ def build_pdf(sections: List[str], output_path: Path, course_name: str = None,
     `chapter_titles` names the unit behind each section after the cover
     (so sections[i] is chapter_titles[i - 1]). It drives both the running
     chapter header on every page and the cover's clickable contents list.
+
+    For adding chapters to an existing PDF (src/add_to_pdf.py): `page_offset` is added to every printed
+    page number, `back_cover=False` leaves the back cover out, and `chapter_starts`, when given, gets
+    each chapter's first page (1-based, in this PDF).
     """
     pdf = NotebookPDF(orientation="P", format="A4")
     pdf.set_margins(left=PAGE_MARGIN, top=25, right=PAGE_MARGIN)
     pdf.set_auto_page_break(auto=True, margin=18)
+    pdf.page_offset = page_offset
     _register_font(pdf)
     _shaping(pdf, False)
 
@@ -1048,10 +1055,13 @@ def build_pdf(sections: List[str], output_path: Path, course_name: str = None,
             # Retarget before add_page: its header already attaches this link.
             pdf.set_link(pdf.chapter_link, page=pdf.page_no() + 1, y=0)
         pdf.chapter_start_page = pdf.page_no() + 1
+        if chapter_starts is not None and idx > 0:
+            chapter_starts.append(pdf.chapter_start_page)
         pdf.add_page()
         _render_section(pdf, section_md, chapter_links=chapter_links if idx == 0 else None)
 
-    _add_back_cover(pdf, course_name=course_name)
+    if back_cover:
+        _add_back_cover(pdf, course_name=course_name)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     pdf.output(str(output_path))

@@ -1,0 +1,226 @@
+"""Adds newly summarized chapters (or lectures) to a summary PDF this app made earlier, on this computer
+or on someone else's.
+
+The PDF's own pages stay exactly as they are, so the highlights and notes made on them stay put. The new
+chapters go in before the back cover, their entries are added under the cover's table of contents (clickable,
+numbered on from the last one), and the page numbers carry on from the PDF's. If the longer table of contents
+needs another cover page, the pages after it get their printed numbers redrawn one higher (and so
+does the back cover, always).
+
+Everything is read from the PDF itself: the cover's table of contents links say how many chapters it has and
+where the cover ends, and the last page is the back cover.
+"""
+from __future__ import annotations
+
+import io
+import os
+import shutil
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from fpdf import FPDF
+from pypdf import PdfReader, PdfWriter
+from pypdf.annotations import Link
+from pypdf.generic import Fit, NameObject
+
+from . import pdf_builder
+from .pdf_builder import NotebookPDF, PAGE_MARGIN, build_pdf
+
+_PT_TO_MM = 25.4 / 72
+_URI_PREFIX = "toc:"  # the cover overlay's links, matched back to their chapter (see _toc_overlay)
+
+
+@dataclass
+class Summary:
+    """What add_chapters needs to know about the PDF it adds to (pages counted from 0)."""
+    pages: int
+    cover_pages: int  # the pages before the first chapter: the cover and its table of contents
+    chapters: int  # entries in the table of contents
+    toc_bottom: float  # bottom of the last entry on the last cover page, in points from the page's bottom
+
+
+def _dest(annot, page_index: Dict[int, int]) -> Optional[Tuple[int, list]]:
+    """(target page index, the /XYZ arguments) of an internal link annotation, else None."""
+    dest = annot.get("/Dest")
+    if dest is None and (action := annot.get("/A")) is not None:
+        dest = action.get_object().get("/D")
+    if dest is None:
+        return None
+    dest = dest.get_object()
+    if not isinstance(dest, list) or not dest or not hasattr(dest[0], "idnum"):
+        return None
+    target = page_index.get(dest[0].idnum)
+    return None if target is None else (target, list(dest[1:]))
+
+
+def _links(page, page_index: Dict[int, int]) -> List[Tuple[list, int, list]]:
+    """(rect, target page index, /XYZ arguments) of each internal link on `page`."""
+    out = []
+    for ref in page.get("/Annots") or []:
+        annot = ref.get_object()
+        if annot.get("/Subtype") == "/Link" and (d := _dest(annot, page_index)) is not None:
+            out.append(([float(x) for x in annot["/Rect"]], *d))
+    return out
+
+
+def read_summary(path: Path) -> Summary:
+    """Reads the layout of a summary PDF made by this app. ValueError if it isn't one."""
+    not_ours = (f"{path.name} doesn't look like a summary made by Course Summarizer "
+                "(no clickable table of contents on its first page).")
+    try:
+        reader = PdfReader(str(path))
+        pages = reader.pages
+    except Exception as e:
+        raise ValueError(f"Couldn't read {path.name}: {e}") from e
+    page_index = {p.indirect_reference.idnum: i for i, p in enumerate(pages)}
+    first = [d for _, d, _ in _links(pages[0], page_index)] if len(pages) >= 3 else []
+    if not first:
+        raise ValueError(not_ours)
+    cover_pages = min(first)
+    if cover_pages < 1:
+        raise ValueError(not_ours)
+    starts, bottom = set(), None
+    for i in range(cover_pages):
+        links = _links(pages[i], page_index)
+        starts |= {d for _, d, _ in links}
+        if i == cover_pages - 1 and links:
+            bottom = min(rect[1] for rect, _, _ in links)
+    if bottom is None or max(starts) >= len(pages) - 1:
+        raise ValueError(not_ours)
+    return Summary(pages=len(pages), cover_pages=cover_pages, chapters=len(starts), toc_bottom=bottom)
+
+
+class _Overlay(NotebookPDF):
+    """The new table of contents entries. Page 1 is drawn over the existing last cover page, so it has no
+    background or page number of its own; a page the entries overflow onto is a whole new cover page."""
+
+    def header(self) -> None:
+        if self.page_no() > 1:
+            super().header()
+        else:
+            self.set_xy(self.l_margin, self.t_margin)
+
+    def footer(self) -> None:
+        if self.page_no() > 1:
+            super().footer()
+
+
+def _notebook(cls=NotebookPDF) -> FPDF:
+    pdf = cls(orientation="P", format="A4")
+    pdf.set_margins(left=PAGE_MARGIN, top=25, right=PAGE_MARGIN)
+    pdf.set_auto_page_break(auto=True, margin=18)
+    pdf_builder._register_font(pdf)
+    pdf_builder._shaping(pdf, False)
+    return pdf
+
+
+def _toc_overlay(summary: Summary, titles: List[str]) -> PdfReader:
+    """The new chapters' table of contents entries, numbered on from the existing ones. Each entry links to
+    the URI "toc:<i>" (its place in `titles`), for add_chapters to turn into a link to that chapter."""
+    pdf = _notebook(_Overlay)
+    pdf.page_offset = summary.cover_pages - 1
+    pdf.add_page()
+    pdf.set_y(pdf.h - summary.toc_bottom * _PT_TO_MM)
+    for i, title in enumerate(titles):
+        pdf_builder._write_toc_item(pdf, summary.chapters + 1 + i, title, f"{_URI_PREFIX}{i}")
+    return PdfReader(io.BytesIO(pdf.output()))
+
+
+def _page_numbers(numbers: List[Tuple[int, bool]]) -> PdfReader:
+    """One page per (number, is the back cover): the footer's page number on its page color, to draw
+    over a page whose number moved."""
+    pdf = FPDF(orientation="P", format="A4")
+    pdf.set_margins(left=PAGE_MARGIN, top=25, right=PAGE_MARGIN)
+    pdf.set_auto_page_break(False)
+    pdf_builder._register_font(pdf)
+    for number, back in numbers:
+        pdf.add_page()
+        pdf.set_fill_color(*(pdf_builder.BACK_COVER_BG if back else pdf_builder.PAGE_BG))
+        pdf.rect(0, pdf.h - 13, pdf.w, 10, style="F")
+        pdf.set_y(-12)
+        pdf.set_font(pdf_builder.FONT_FAMILY, size=9)
+        pdf.set_text_color(*pdf_builder.RULE_COLOR)
+        pdf.cell(0, 8, str(number), align="C")
+    return PdfReader(io.BytesIO(pdf.output()))
+
+
+def _strip_annots(page) -> list:
+    """The page's annotations, removed from it (so copying the page doesn't drag their targets along)."""
+    annots = [a.get_object() for a in page.get("/Annots") or []]
+    if "/Annots" in page:
+        del page[NameObject("/Annots")]
+    return annots
+
+
+def _link(rect, target: int, xyz: list) -> Link:
+    args = [None if x is None or type(x).__name__ == "NullObject" else float(x) for x in (xyz[1:4] + [None] * 3)[:3]]
+    return Link(rect=tuple(rect), target_page_index=target, fit=Fit.xyz(*args), border=[0, 0, 0])
+
+
+def add_chapters(target: Path, sections: List[str], titles: List[str], course_name: str,
+                 work_dir: Path) -> Path:
+    """Adds the chapters (Markdown `sections`, one per title, as pipeline.run makes them, without the
+    cover) to the summary PDF `target`, in place. Returns `target`."""
+    summary = read_summary(target)
+    overlay = _toc_overlay(summary, titles)
+    extra = len(overlay.pages) - 1  # cover pages the longer table of contents added
+    first_new = summary.pages - 1 + extra  # where the new chapters start: before the back cover
+
+    # The new chapters, numbered on from the PDF's last chapter page. Page 1 is a blank stand-in for the
+    # cover, so the "back to the first page" link in each chapter's header has a page to point at.
+    work_dir.mkdir(parents=True, exist_ok=True)
+    part_path = work_dir / "added_chapters.pdf"
+    starts: List[int] = []
+    build_pdf([""] + list(sections), part_path, course_name=course_name, chapter_titles=titles,
+              page_offset=first_new - 1, back_cover=False, chapter_starts=starts)
+    part = PdfReader(str(part_path))
+    part_index = {p.indirect_reference.idnum: i for i, p in enumerate(part.pages)}
+
+    def final(j: int) -> int:  # page j of the new part -> its place in the result
+        return 0 if j == 0 else first_new + j - 1
+
+    writer = PdfWriter(clone_from=str(target))
+    links: List[Tuple[int, Link]] = []
+
+    # The table of contents: entries over the last cover page, and any overflow as new cover pages.
+    last_cover = summary.cover_pages - 1
+    for k, page in enumerate(overlay.pages):
+        for annot in _strip_annots(page):
+            uri = str((annot.get("/A") or {}).get("/URI", ""))
+            if uri.startswith(_URI_PREFIX):
+                i = int(uri[len(_URI_PREFIX):])
+                links.append((last_cover + k, _link([float(x) for x in annot["/Rect"]], final(starts[i] - 1), [])))
+        if k == 0:
+            writer.pages[last_cover].merge_page(page)
+        else:
+            writer.insert_page(page, last_cover + k)
+
+    for j, page in enumerate(part.pages[1:], start=1):
+        page_links = _links(page, part_index)
+        _strip_annots(page)
+        writer.insert_page(page, final(j))
+        links += [(final(j), _link(rect, final(d), xyz)) for rect, d, xyz in page_links]
+
+    # Old pages that moved get their printed numbers redrawn: the back cover always (the new chapters
+    # go before it), and every page after the cover when the table of contents took another page.
+    back = len(writer.pages) - 1
+    moved = [*range(summary.cover_pages + extra, first_new), back] if extra else [back]
+    numbers = _page_numbers([(i + 1, i == back) for i in moved])
+    for i, page in zip(moved, numbers.pages):
+        writer.pages[i].merge_page(page)
+
+    for page_number, link in links:
+        writer.add_annotation(page_number, link)
+
+    fd, tmp = tempfile.mkstemp(suffix=".pdf", dir=work_dir)
+    os.close(fd)
+    with open(tmp, "wb") as f:
+        writer.write(f)
+    try:
+        shutil.copyfile(tmp, target)  # copied, not moved: the target may be on another drive
+    finally:
+        os.unlink(tmp)
+        part_path.unlink(missing_ok=True)
+    return target

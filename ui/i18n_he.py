@@ -120,6 +120,17 @@ HE = {
         "להעביר את הסימונים וההערות מקובץ הסיכום הנוכחי לחדש. כאלה שעל טקסט שהשתנה לא יכולים לעבור; הם נשארים "
         "בעותק שמור של ה־PDF הישן.",
     "Open the summary in your PDF reader as soon as it's ready.": "לפתוח את הסיכום בקורא ה־PDF ברגע שהוא מוכן.",
+    "Add to an existing summary": "הוספה לסיכום קיים",
+    "Add the lectures or chapters you make now to a summary PDF made earlier, on this computer or sent to you by "
+    "someone else (made with this app). Its pages, highlights and notes stay as they are; the new ones go before the "
+    "back cover, with their entries added to its table of contents and the page numbers carried on.":
+        "להוסיף את ההרצאות או הפרקים שמסכמים עכשיו לקובץ סיכום שנוצר קודם, במחשב הזה או כזה שמישהו שלח לך (שנוצר "
+        "באפליקציה הזו). העמודים, הסימונים וההערות שבו נשארים כמו שהם; החדשים נכנסים לפני הכריכה האחורית, עם "
+        "שורות חדשות בתוכן העניינים ומספרי עמודים שממשיכים.",
+    "The summary PDF to add to": "קובץ הסיכום שאליו מוסיפים",
+    "Summary PDF": "קובץ הסיכום",
+    "Add to the summary": "הוספה לסיכום",
+    "Choose the summary PDF to add to.": "צריך לבחור את קובץ הסיכום שאליו מוסיפים.",
     'Anything extra the summary should do, in your own words, e.g. "Explain unfamiliar words in a footnote". Changing '
     "it makes every lecture again.":
         "כל דבר נוסף שהסיכום צריך לעשות, במילים שלך, למשל \"להסביר מילים לא מוכרות בהערת שוליים\". שינוי שלו כותב כל "

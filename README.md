@@ -196,6 +196,19 @@ results, brings along the highlights made in the part PDFs, and leaves out
 (and names) lectures not summarized yet. In the app, these are the Lectures
 box and the Combine into one PDF button.
 
+New lectures or chapters can also be added to a summary PDF made earlier, including one someone else
+made with the app and sent you (its lectures needn't be saved on your computer):
+
+```
+python main.py --course-dir "../NLP" --lectures 8-9 --add-to "NLP_summary_L1-7.pdf"
+python main.py --book "book.pdf" --chapters 8-9 --add-to "book_summary.pdf"
+```
+
+The PDF's pages, with your highlights and notes, stay exactly as they are. The new ones go in before
+the back cover, their entries are added to the cover's table of contents (continuing its numbering, on
+another cover page if it's full), and the page numbers carry on. The PDF as it was is kept in the
+course's output folder as `<name>_before_adding.pdf`. In the app: Options → Add to an existing summary.
+
 ### Option B: hand-written YAML config
 
 Use this if you want multiple lectures grouped into one unit, custom unit
