@@ -8,7 +8,9 @@ needs another cover page, the pages after it get their printed numbers redrawn o
 does the back cover, always).
 
 Everything is read from the PDF itself: the cover's table of contents links say how many chapters it has and
-where the cover ends, and the last page is the back cover.
+where the cover ends, and the last page is the back cover. A PDF that lost its links (exported from GoodNotes,
+say, which also burns the notes into the pages) is read through the summary it came from: a PDF the app made
+with the same number of pages, looked for near it and in the course folder (find_layout).
 """
 from __future__ import annotations
 
@@ -77,7 +79,7 @@ def read_summary(path: Path) -> Summary:
     page_index = {p.indirect_reference.idnum: i for i, p in enumerate(pages)}
     first = [d for _, d, _ in _links(pages[0], page_index)] if len(pages) >= 3 else []
     if not first:
-        raise ValueError(not_ours)
+        raise NoLinks(not_ours)
     cover_pages = min(first)
     if cover_pages < 1:
         raise ValueError(not_ours)
@@ -90,6 +92,43 @@ def read_summary(path: Path) -> Summary:
     if bottom is None or max(starts) >= len(pages) - 1:
         raise ValueError(not_ours)
     return Summary(pages=len(pages), cover_pages=cover_pages, chapters=len(starts), toc_bottom=bottom)
+
+
+class NoLinks(ValueError):
+    """The PDF has no table of contents links (maybe a summary that lost them on export)."""
+
+
+def find_layout(target: Path, search: List[Path]) -> Tuple[Summary, Optional[Path]]:
+    """The layout of the summary PDF `target`, and None; or, when `target` lost its links, the layout of the
+    summary it came from and that PDF: one the app made with the same page count, among the PDFs in `search`
+    (folders, searched with their subfolders; the newest wins). ValueError when there's neither."""
+    try:
+        return read_summary(target), None
+    except NoLinks:
+        pass
+    try:
+        pages = len(PdfReader(str(target)).pages)
+    except Exception as e:
+        raise ValueError(f"Couldn't read {target.name}: {e}") from e
+    seen, found = set(), []
+    for folder in search:
+        for pdf in folder.rglob("*.pdf") if folder.is_dir() else ():
+            key = pdf.resolve()
+            if key in seen or key == target.resolve():
+                continue
+            seen.add(key)
+            try:
+                if len(PdfReader(str(pdf)).pages) == pages:
+                    found.append((pdf.stat().st_mtime, pdf, read_summary(pdf)))
+            except Exception:
+                continue
+    if not found:
+        raise ValueError(
+            f"{target.name} has no clickable table of contents (a PDF exported from an app like GoodNotes loses "
+            f"it), and no summary it came from was found: put the original summary PDF ({pages} pages) in the "
+            "course folder and run again.")
+    _, original, layout = max(found, key=lambda f: f[0])
+    return layout, original
 
 
 class _Overlay(NotebookPDF):
@@ -160,10 +199,12 @@ def _link(rect, target: int, xyz: list) -> Link:
 
 
 def add_chapters(target: Path, sections: List[str], titles: List[str], course_name: str,
-                 work_dir: Path) -> Path:
+                 work_dir: Path, summary: Optional[Summary] = None, original: Optional[Path] = None) -> Path:
     """Adds the chapters (Markdown `sections`, one per title, as pipeline.run makes them, without the
-    cover) to the summary PDF `target`, in place. Returns `target`."""
-    summary = read_summary(target)
+    cover) to the summary PDF `target`, in place. `summary` is its layout (read from it when None). For a
+    PDF that lost its links, `summary` and `original` come from find_layout: the links of the summary it
+    came from are put back on its pages too. Returns `target`."""
+    summary = summary or read_summary(target)
     overlay = _toc_overlay(summary, titles)
     extra = len(overlay.pages) - 1  # cover pages the longer table of contents added
     first_new = summary.pages - 1 + extra  # where the new chapters start: before the back cover
@@ -183,6 +224,12 @@ def add_chapters(target: Path, sections: List[str], titles: List[str], course_na
 
     writer = PdfWriter(clone_from=str(target))
     links: List[Tuple[int, Link]] = []
+    if original:  # its old links, from the summary it came from (same pages, so same places)
+        source = PdfReader(str(original))
+        source_index = {p.indirect_reference.idnum: i for i, p in enumerate(source.pages)}
+        for i, page in enumerate(source.pages):
+            for rect, d, xyz in _links(page, source_index):
+                writer.add_annotation(i, _link(rect, d, xyz))
 
     # The table of contents: entries over the last cover page, and any overflow as new cover pages.
     last_cover = summary.cover_pages - 1

@@ -42,7 +42,7 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 from src.config import (attach_transcripts, discover_book_config, discover_course_config, lecture_numbers,
                         load_course_config, parse_chapters, parse_range, range_label)
-from src.add_to_pdf import add_chapters, read_summary
+from src.add_to_pdf import add_chapters, find_layout
 from src.keep_notes import carry_notes_many, count_notes
 from src.pdf_builder import build_pdf
 from src.pipeline import is_cached, run
@@ -101,10 +101,15 @@ def main(argv: list[str] | None = None) -> None:
         add_to = Path(args.add_to)
         if not add_to.is_file():
             parser.error(f"--add-to: no such file: {add_to}")
+        # Where to look for the summary it came from, if it lost its links: next to it, and the course folder.
+        search = [add_to.parent] + [Path(p) for p in (args.course_dir,) if p] + [Path(p).parent for p in (args.book,) if p]
         try:
-            existing = read_summary(add_to)
+            existing, original = find_layout(add_to, search)
         except ValueError as e:
             sys.exit(str(e))
+        if original:
+            print(f"{add_to.name} has no clickable table of contents (exported from another app?): "
+                  f"reading its layout from the summary it came from, {original}")
         print(f"Adding to {add_to.name}: it has {existing.chapters} chapters and {existing.pages} pages.")
 
     load_dotenv()
@@ -187,7 +192,8 @@ def main(argv: list[str] | None = None) -> None:
             shutil.copy2(add_to, backup)
             print(f"Adding {len(units)} new to {add_to.name} (the PDF as it was is saved as {backup})...")
             try:
-                add_chapters(add_to, sections[1:], [u.name for u in units], course.course_name, course.output_dir)
+                add_chapters(add_to, sections[1:], [u.name for u in units], course.course_name, course.output_dir,
+                             summary=existing, original=original)
             except PermissionError:
                 sys.exit(f"Couldn't write {add_to} - is it open in a PDF reader? "
                          "Close it and run again (the cache makes that quick).")

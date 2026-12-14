@@ -207,7 +207,9 @@ python main.py --book "book.pdf" --chapters 8-9 --add-to "book_summary.pdf"
 The PDF's pages, with your highlights and notes, stay exactly as they are. The new ones go in before
 the back cover, their entries are added to the cover's table of contents (continuing its numbering, on
 another cover page if it's full), and the page numbers carry on. The PDF as it was is kept in the
-course's output folder as `<name>_before_adding.pdf`. In the app: Options → Add to an existing summary.
+course's output folder as `<name>_before_adding.pdf`. A PDF exported from an app like GoodNotes, with the notes
+written into it, loses its links: then the summary it came from (the app's PDF with the same number of pages,
+next to it or in the course folder) is used to find its layout, and its links are put back. In the app: Options → Add to an existing summary.
 
 ### Option B: hand-written YAML config
 

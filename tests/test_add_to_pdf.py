@@ -6,7 +6,7 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.annotations import Highlight
 from pypdf.generic import ArrayObject, FloatObject
 
-from src.add_to_pdf import add_chapters, read_summary
+from src.add_to_pdf import add_chapters, find_layout, read_summary
 from src.pdf_builder import build_pdf
 
 
@@ -78,3 +78,31 @@ def test_a_pdf_not_made_by_the_app_is_refused(tmp_path):
         writer.write(f)
     with pytest.raises(ValueError, match="doesn't look like a summary"):
         read_summary(other)
+
+
+def _without_links(src: Path, dst: Path) -> Path:
+    """What an app like GoodNotes exports: the same pages, no links."""
+    writer = PdfWriter(clone_from=str(src))
+    for page in writer.pages:
+        if "/Annots" in page:
+            del page["/Annots"]
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with open(dst, "wb") as f:
+        writer.write(f)
+    return dst
+
+
+def test_a_pdf_that_lost_its_links_is_read_through_the_summary_it_came_from(tmp_path):
+    original = _summary(tmp_path / "course" / "s.pdf", ["L1 - One", "L2 - Two"])
+    exported = _without_links(original, tmp_path / "course" / "notes" / "s 3.pdf")
+    with pytest.raises(ValueError, match="no clickable table of contents"):
+        find_layout(exported, [exported.parent])  # the original isn't there
+
+    layout, found = find_layout(exported, [exported.parent, tmp_path / "course"])
+    assert found == original and layout.chapters == 2
+    add_chapters(exported, [_chapter("L3 - Three")], ["L3 - Three"], "קורס", tmp_path / "w",
+                 summary=layout, original=found)
+    after = read_summary(exported)  # it has its links again, with the new one
+    assert after.chapters == 3
+    reader = PdfReader(str(exported))
+    assert len(set(_targets(reader, 0))) == 3
