@@ -6,6 +6,7 @@ Usage:
     python main.py --course-dir "../NLP" --rebuild 3     # make lecture 3 again, the rest from the cache
     python main.py --course-dir "../NLP" --lectures 3-5  # only lectures 3 to 5 -> NLP_summary_L3-5.pdf (3- = 3 to the end)
     python main.py --course-dir "../NLP" --combine       # the whole course from what's summarized, no API calls
+    python main.py --course-dir "../NLP" --lectures 8-9 --add-to "NLP_summary_L1-7.pdf"  # add them to that PDF
     python main.py --course-dir "../NLP" --fresh-pdf     # don't carry the old PDF's highlights and notes over
     python main.py --course-dir "../NLP" --with-exercises # also summarize exercise/tutorial units
     python main.py --course-dir "../NLP" --with-tests     # add a past-exam practice page after each chapter
@@ -41,6 +42,7 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 from src.config import (attach_transcripts, discover_book_config, discover_course_config, lecture_numbers,
                         load_course_config, parse_chapters, parse_range, range_label)
+from src.add_to_pdf import add_chapters, find_layout, title_key
 from src.keep_notes import carry_notes_many, count_notes
 from src.pdf_builder import build_pdf
 from src.pipeline import is_cached, run
@@ -69,6 +71,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--book", type=str, help="Path to a textbook PDF with chapter bookmarks - summarizes the --chapters given, shorter than a regular run")
     parser.add_argument("--chapters", type=str, help="With --book: chapter numbers, e.g. 1-5 or 1,3,5")
     parser.add_argument("--focus", type=str, help="With --book: an assignment PDF the summary should go deep on")
+    parser.add_argument("--add-to", type=str, metavar="PDF", help="Add the lectures (or chapters) made now to this summary PDF, made earlier by the app on this computer or another: its pages, highlights and notes stay as they are, and its table of contents and page numbers carry on")
     parser.add_argument("--fresh-pdf", action="store_true", help="Don't carry the highlights and notes made in the previous summary PDF into the new one")
     parser.add_argument("--instructions", type=str, help='Extra instructions for the model, e.g. "Explain unfamiliar words in a footnote"')
     parser.add_argument("--model", type=str, help="Override the Claude model (default: claude-haiku-5-5, or the YAML's model:)")
@@ -90,6 +93,28 @@ def main(argv: list[str] | None = None) -> None:
     if args.combine and (args.lectures or args.no_cache or args.rebuild):
         parser.error("--combine builds the whole course from what's already summarized; "
                      "it doesn't go with --lectures, --no-cache or --rebuild")
+
+    add_to = None
+    if args.add_to:
+        if args.combine:
+            parser.error("--add-to adds the lectures made now; it doesn't go with --combine")
+        if not (args.lectures or args.chapters):
+            parser.error("--add-to needs the lectures (--lectures) or chapters (--chapters) to add, so the ones "
+                         "already in the PDF aren't made again")
+        add_to = Path(args.add_to)
+        if not add_to.is_file():
+            parser.error(f"--add-to: no such file: {add_to}")
+        # If it lost its links, the summary it came from is looked for next to it, next to the book, and
+        # anywhere in the course folder.
+        try:
+            existing, original = find_layout(add_to, near=[Path(args.book).parent] if args.book else [],
+                                             course_folder=Path(args.course_dir) if args.course_dir else None)
+        except ValueError as e:
+            sys.exit(str(e))
+        if original:
+            print(f"{add_to.name} has no clickable table of contents (exported from another app?): "
+                  f"reading its layout from the summary it came from, {original}")
+        print(f"Adding to {add_to.name}: it has {existing.chapters} chapters and {existing.pages} pages.")
 
     load_dotenv()
 
@@ -143,6 +168,9 @@ def main(argv: list[str] | None = None) -> None:
     rebuild = frozenset(p for p, n in zip(range(1, len(numbers) + 1), numbers) if n in rebuild_numbers)
     units = [course.units[p - 1] for p in places]
     title = f"{course.course_name} {part}".strip()
+    if add_to and (already := [u.name for u in units if title_key(u.name) in existing.titles]):
+        sys.exit(f"Already in {add_to.name}: {', '.join(already)}. Choose lectures (or chapters) "
+                 "that aren't in it yet.")
 
     print(f"Course: {title}  |  model: {course.model}  |  units: {len(units)}")
     if args.with_tests:
@@ -164,6 +192,21 @@ def main(argv: list[str] | None = None) -> None:
             cached_only=args.combine,
             title=title,
         )
+
+        if add_to:
+            course.output_dir.mkdir(parents=True, exist_ok=True)
+            backup = course.output_dir / f"{add_to.stem}_before_adding.pdf"
+            shutil.copy2(add_to, backup)
+            print(f"Adding {len(units)} new to {add_to.name} (the PDF as it was is saved as {backup})...")
+            try:
+                add_chapters(add_to, sections[1:], [u.name for u in units], course.course_name, course.output_dir,
+                             summary=existing, original=original)
+            except PermissionError:
+                sys.exit(f"Couldn't write {add_to} - is it open in a PDF reader? "
+                         "Close it and run again (the cache makes that quick).")
+            print(f"\nDone. Wrote: {add_to}")
+            final_pdf, status = str(add_to), "done"
+            return
 
         stem = course.course_name.replace(' ', '_') + "_summary"
         output_path = course.output_dir / (f"{stem}_{part}.pdf" if part else f"{stem}.pdf")
