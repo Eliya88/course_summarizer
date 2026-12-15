@@ -6,7 +6,8 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.annotations import Highlight
 from pypdf.generic import ArrayObject, FloatObject
 
-from src.add_to_pdf import add_chapters, find_layout, read_summary
+import main
+from src.add_to_pdf import add_chapters, find_layout, read_summary, title_key
 from src.pdf_builder import build_pdf
 
 
@@ -96,9 +97,9 @@ def test_a_pdf_that_lost_its_links_is_read_through_the_summary_it_came_from(tmp_
     original = _summary(tmp_path / "course" / "s.pdf", ["L1 - One", "L2 - Two"])
     exported = _without_links(original, tmp_path / "course" / "notes" / "s 3.pdf")
     with pytest.raises(ValueError, match="no clickable table of contents"):
-        find_layout(exported, [exported.parent])  # the original isn't there
+        find_layout(exported)  # the original isn't next to it, and its subfolders aren't searched
 
-    layout, found = find_layout(exported, [exported.parent, tmp_path / "course"])
+    layout, found = find_layout(exported, course_folder=tmp_path / "course")
     assert found == original and layout.chapters == 2
     add_chapters(exported, [_chapter("L3 - Three")], ["L3 - Three"], "קורס", tmp_path / "w",
                  summary=layout, original=found)
@@ -106,3 +107,36 @@ def test_a_pdf_that_lost_its_links_is_read_through_the_summary_it_came_from(tmp_
     assert after.chapters == 3
     reader = PdfReader(str(exported))
     assert len(set(_targets(reader, 0))) == 3
+    assert layout.titles == (title_key("L1 - One"), title_key("L2 - Two"))  # read from the original
+
+
+def test_only_the_course_folder_is_searched_with_its_subfolders(tmp_path):
+    original = _summary(tmp_path / "Downloads" / "old" / "s.pdf", ["L1 - One", "L2 - Two"])
+    exported = _without_links(original, tmp_path / "Downloads" / "s 3.pdf")
+    with pytest.raises(ValueError, match="no summary it came from was found"):
+        find_layout(exported, near=[tmp_path / "Downloads"])
+
+
+def test_the_entries_titles_are_read_long_and_short(tmp_path):
+    names = ["L1 - Intro", "L2 - A long lecture title that wraps onto a second line of the table of contents "
+             "on the cover page", "L3 - Indexing I"]
+    pdf = _summary(tmp_path / "s.pdf", names)
+    assert read_summary(pdf).titles == tuple(title_key(n) for n in names)
+
+
+def test_adding_needs_a_range(tmp_path, capsys):
+    pdf = _summary(tmp_path / "s.pdf", ["L1 - One", "L2 - Two"])
+    with pytest.raises(SystemExit):
+        main.main(["--course-dir", str(tmp_path), "--add-to", str(pdf)])
+    assert "--add-to needs the lectures" in capsys.readouterr().err
+
+
+def test_lectures_already_in_the_pdf_are_refused_before_any_claude_call(tmp_path, monkeypatch):
+    course = tmp_path / "Course"
+    (course / "Lectures").mkdir(parents=True)
+    for name in ("L1 - One", "L2 - Two", "L3 - Three"):
+        _without_links(_summary(tmp_path / "x.pdf", ["x"]), course / "Lectures" / f"{name}.pdf")
+    pdf = _summary(tmp_path / "s.pdf", ["L1 - One", "L2 - Two"])
+    monkeypatch.setattr(main, "run", lambda *a, **k: pytest.fail("Claude was called"))
+    with pytest.raises(SystemExit, match="Already in s.pdf: L2 - Two"):
+        main.main(["--course-dir", str(course), "--lectures", "2-3", "--add-to", str(pdf)])

@@ -78,6 +78,13 @@ FRIENDLY = [
      t("Claude is getting too many requests right now. Wait a few minutes and run again."), None),
     (("is it open in a pdf reader",), t("The summary PDF is open in another program. Close it and run again "
                                       "(it's quick: the chapters are saved)."), None),
+    (("already in ",), t("Some of the lectures or chapters you chose are already in that summary. Choose only "
+                         "new ones."), None),
+    (("doesn't look like a summary",), t("That PDF wasn't made by Course Summarizer, so new chapters can't be "
+                                         "added to it."), None),
+    (("no summary it came from was found",), t("That PDF lost its links when it was exported (from GoodNotes, "
+                                               "say). Put the original summary PDF in the course folder and run "
+                                               "again."), None),
     (("has no such lecture",), t("No lectures in the range you chose. Pick lectures from the list, or clear "
                                "the Lectures box for all of them."), None),
 ]
@@ -341,6 +348,9 @@ class SummaryPage(QWidget):
             args = ["--course-dir", str(course)]
             if self.lectures.text().strip() and not combine:
                 args += ["--lectures", self.lectures.text().strip()]
+            elif self.add_to_toggle.isChecked() and not combine:
+                self._error(t("Enter the lectures to add, e.g. 8-9."))
+                return None
         else:
             if not Path(self.book.text()).is_file():
                 self._error(t("Choose the book PDF."))

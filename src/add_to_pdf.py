@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass
@@ -41,6 +42,35 @@ class Summary:
     cover_pages: int  # the pages before the first chapter: the cover and its table of contents
     chapters: int  # entries in the table of contents
     toc_bottom: float  # bottom of the last entry on the last cover page, in points from the page's bottom
+    titles: Tuple[str, ...] = ()  # the entries' titles as title_key gives them ("" where unreadable)
+
+
+def title_key(title: str) -> str:
+    """A title reduced to its letters and digits, lowercased: to compare a unit's name with an entry."""
+    return "".join(c for c in title.lower() if c.isalnum())
+
+
+def _entry_titles(path: Path, cover: List[List[Tuple[List[float], int, list]]], starts: List[int]) -> Tuple[str, ...]:
+    """The contents entries' titles, read from under their links (an entry can take several lines, each its
+    own link), without the entry's number. Best effort: an entry whose text doesn't come out right (Hebrew
+    may come out reversed, and a PDF another app rewrote may come out garbled) just won't match a name."""
+    try:
+        import pypdfium2 as pdfium
+        doc = pdfium.PdfDocument(str(path))
+        text: Dict[int, List[str]] = {d: [] for d in starts}
+        for i, links in enumerate(cover):
+            page_text = doc[i].get_textpage()
+            for rect, d, _ in links:
+                text[d].append(page_text.get_text_bounded(*rect))
+        doc.close()
+    except Exception:
+        return ()
+    titles = []
+    for k, d in enumerate(starts, start=1):
+        # The number is ".3" at the end of the entry's first line (the cover is right to left), or "3." first.
+        lines = [re.sub(rf"^\s*{k}\.\s*|\s*\.{k}\s*$", "", line, count=1) for line in text[d]]
+        titles.append(title_key("".join(lines)))
+    return tuple(titles)
 
 
 def _dest(annot, page_index: Dict[int, int]) -> Optional[Tuple[int, list]]:
@@ -83,25 +113,29 @@ def read_summary(path: Path) -> Summary:
     cover_pages = min(first)
     if cover_pages < 1:
         raise ValueError(not_ours)
-    starts, bottom = set(), None
+    starts, bottom, cover = set(), None, []
     for i in range(cover_pages):
         links = _links(pages[i], page_index)
+        cover.append(links)
         starts |= {d for _, d, _ in links}
         if i == cover_pages - 1 and links:
             bottom = min(rect[1] for rect, _, _ in links)
     if bottom is None or max(starts) >= len(pages) - 1:
         raise ValueError(not_ours)
-    return Summary(pages=len(pages), cover_pages=cover_pages, chapters=len(starts), toc_bottom=bottom)
+    return Summary(pages=len(pages), cover_pages=cover_pages, chapters=len(starts), toc_bottom=bottom,
+                   titles=_entry_titles(path, cover, sorted(starts)))
 
 
 class NoLinks(ValueError):
     """The PDF has no table of contents links (maybe a summary that lost them on export)."""
 
 
-def find_layout(target: Path, search: List[Path]) -> Tuple[Summary, Optional[Path]]:
+def find_layout(target: Path, near: List[Path] = (), course_folder: Optional[Path] = None
+                ) -> Tuple[Summary, Optional[Path]]:
     """The layout of the summary PDF `target`, and None; or, when `target` lost its links, the layout of the
-    summary it came from and that PDF: one the app made with the same page count, among the PDFs in `search`
-    (folders, searched with their subfolders; the newest wins). ValueError when there's neither."""
+    summary it came from and that PDF: one the app made with the same page count (the newest wins), looked
+    for in target's own folder and the folders `near` (not their subfolders: one of them may be Downloads or
+    the Desktop), and in `course_folder` with its subfolders. ValueError when there's neither."""
     try:
         return read_summary(target), None
     except NoLinks:
@@ -111,8 +145,11 @@ def find_layout(target: Path, search: List[Path]) -> Tuple[Summary, Optional[Pat
     except Exception as e:
         raise ValueError(f"Couldn't read {target.name}: {e}") from e
     seen, found = set(), []
-    for folder in search:
-        for pdf in folder.rglob("*.pdf") if folder.is_dir() else ():
+    folders = [(f, "*.pdf") for f in [target.parent, *near]]
+    if course_folder:
+        folders.append((course_folder, "**/*.pdf"))
+    for folder, pattern in folders:
+        for pdf in folder.glob(pattern) if folder.is_dir() else ():
             key = pdf.resolve()
             if key in seen or key == target.resolve():
                 continue

@@ -42,7 +42,7 @@ logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 from src.config import (attach_transcripts, discover_book_config, discover_course_config, lecture_numbers,
                         load_course_config, parse_chapters, parse_range, range_label)
-from src.add_to_pdf import add_chapters, find_layout
+from src.add_to_pdf import add_chapters, find_layout, title_key
 from src.keep_notes import carry_notes_many, count_notes
 from src.pdf_builder import build_pdf
 from src.pipeline import is_cached, run
@@ -98,13 +98,17 @@ def main(argv: list[str] | None = None) -> None:
     if args.add_to:
         if args.combine:
             parser.error("--add-to adds the lectures made now; it doesn't go with --combine")
+        if not (args.lectures or args.chapters):
+            parser.error("--add-to needs the lectures (--lectures) or chapters (--chapters) to add, so the ones "
+                         "already in the PDF aren't made again")
         add_to = Path(args.add_to)
         if not add_to.is_file():
             parser.error(f"--add-to: no such file: {add_to}")
-        # Where to look for the summary it came from, if it lost its links: next to it, and the course folder.
-        search = [add_to.parent] + [Path(p) for p in (args.course_dir,) if p] + [Path(p).parent for p in (args.book,) if p]
+        # If it lost its links, the summary it came from is looked for next to it, next to the book, and
+        # anywhere in the course folder.
         try:
-            existing, original = find_layout(add_to, search)
+            existing, original = find_layout(add_to, near=[Path(args.book).parent] if args.book else [],
+                                             course_folder=Path(args.course_dir) if args.course_dir else None)
         except ValueError as e:
             sys.exit(str(e))
         if original:
@@ -164,6 +168,9 @@ def main(argv: list[str] | None = None) -> None:
     rebuild = frozenset(p for p, n in zip(range(1, len(numbers) + 1), numbers) if n in rebuild_numbers)
     units = [course.units[p - 1] for p in places]
     title = f"{course.course_name} {part}".strip()
+    if add_to and (already := [u.name for u in units if title_key(u.name) in existing.titles]):
+        sys.exit(f"Already in {add_to.name}: {', '.join(already)}. Choose lectures (or chapters) "
+                 "that aren't in it yet.")
 
     print(f"Course: {title}  |  model: {course.model}  |  units: {len(units)}")
     if args.with_tests:
