@@ -2,7 +2,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from ui.summary_page import friendly_error  # noqa: E402
+from ui.summary_page import friendly_error, resumable  # noqa: E402
 
 
 def lines(*text):
@@ -26,3 +26,21 @@ def test_known_failures_get_a_plain_message_and_a_fix():
 def test_other_failures_are_left_as_they_are():
     assert friendly_error(lines("Traceback (most recent call last):", "KeyError: 'x'")) is None
     assert friendly_error([]) is None
+
+
+def test_the_spending_limit_says_when_it_comes_back_and_can_resume():
+    out = lines("anthropic.BadRequestError: Error code: 400 - {'type': 'error', 'error': {'type': "
+                "'invalid_request_error', 'message': 'You have reached your specified API usage limits. You will "
+                "regain access on 2027-01-01 at 00:00 UTC.'}}")
+    message, fix = friendly_error(out)
+    assert fix == "limits" and "2027-01-01" in message and "spending limit" in message
+    assert resumable(out)
+    no_date = friendly_error(lines("You have reached your specified API usage limits."))[0]
+    assert "{when}" not in no_date and "next month" in no_date
+
+
+def test_resume_is_offered_unless_running_again_would_fail_the_same_way():
+    assert resumable(lines("anthropic.InternalServerError: Error code: 529 - overloaded_error"))
+    assert resumable(lines("Traceback (most recent call last):", "ConnectionError: x"))
+    assert not resumable(lines("Already in s.pdf: L2 - Two. Choose lectures (or chapters) that aren't in it yet."))
+    assert not resumable(lines("error: --lectures 9: the course has no such lecture (its lectures are L1-8)"))

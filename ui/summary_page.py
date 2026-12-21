@@ -66,10 +66,18 @@ HELP = {
 
 
 BILLING_URL = "https://console.anthropic.com/settings/billing"
+LIMITS_URL = "https://console.anthropic.com/settings/limits"
 
 # What a failed run's output says, and what to tell the user instead: (words in the output, message, fix).
-# The fix is "settings" (Settings page), "billing" (Anthropic's billing page) or None.
+# The fix is "settings" (Settings page), "billing" (Anthropic's billing page), "limits" (its spending
+# limits page) or None. A message's {when} is filled with the date the output says access comes back.
 FRIENDLY = [
+    (("api usage limits",), t("You've reached the monthly spending limit you set in your Anthropic account, so "
+                              "Claude stopped answering. Raise the limit in the Anthropic Console (Settings → "
+                              "Limits), or wait until {when}, when it starts over. Then press Resume: what's "
+                              "already summarized is saved, so it carries on from where it stopped."), "limits"),
+    (("overloaded_error", "error code: 529"), t("Claude is overloaded right now. Wait a few minutes, then press "
+                                                "Resume: it carries on from where it stopped."), None),
     (("credit balance",), t("Your Anthropic account is out of credit. Add credit, then run again "
                           "(summarized chapters are kept, so it picks up where it stopped)."), "billing"),
     (("invalid x-api-key", "authentication_error", "authenticationerror", "error code: 401"),
@@ -90,13 +98,28 @@ FRIENDLY = [
 ]
 
 
+# Failures that running again with the same choices can't get past: no Resume button for them.
+NOT_RESUMABLE = ("already in ", "doesn't look like a summary", "no summary it came from was found",
+                 "has no such lecture", "--add-to needs")
+
+
 def friendly_error(lines: list[str]) -> tuple[str, str | None] | None:
     """A plain message (and its fix) for a failed run's output, or None when it's not one we know."""
     text = "".join(lines[-40:]).lower()
     for words, message, fix in FRIENDLY:
         if any(w in text for w in words):
+            if "{when}" in message:
+                when = re.search(r"regain access on (\d{4}-\d{2}-\d{2})", text)
+                message = message.format(when=when.group(1) if when else t("the start of next month"))
             return message, fix
     return None
+
+
+def resumable(lines: list[str]) -> bool:
+    """Whether running the failed run again can carry on: everything summarized so far is saved, so it
+    picks up where it stopped (after the user deals with what stopped it: credit, a limit, a busy Claude)."""
+    text = "".join(lines[-40:]).lower()
+    return not any(w in text for w in NOT_RESUMABLE)
 
 
 def log_path() -> Path:
@@ -138,6 +161,7 @@ class SummaryPage(QWidget):
         super().__init__()
         self.state = state
         self.proc: QProcess | None = None
+        self.last_args: list[str] = []  # the last run's arguments, for Resume
         self.saved = settings.get("summary") or {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -403,6 +427,18 @@ class SummaryPage(QWidget):
         settings.save(summary={"mode": self.mode.value(), "course": self.course.currentText().strip(),
                                "book": self.book.text(), "chapters": self.chapters.text().strip(),
                                "lectures": self.lectures.text().strip()})
+        self._launch(args)
+
+    def resume(self) -> None:
+        """Runs the last run again, with the same choices even if the form changed since: the lectures (and
+        the parts of a long one) it already summarized are saved, so it carries on from where it stopped."""
+        if self.proc or not self.last_args:
+            return
+        self.panel.banner.hide()
+        self._launch(self.last_args)
+
+    def _launch(self, args: list[str]) -> None:
+        self.last_args = list(args)
         self.output: list[str] = []
         self.buffer = b""
         self.pdf_path: str | None = None
@@ -513,9 +549,14 @@ class SummaryPage(QWidget):
                     actions.insert(0, (t("Open Settings"), lambda: self.state.navigate.emit("settings")))
                 elif fix == "billing":
                     actions.insert(0, (t("Add credit"), lambda: open_path(BILLING_URL)))
+                elif fix == "limits":
+                    actions.insert(0, (t("Raise the limit"), lambda: open_path(LIMITS_URL)))
+                if resumable(self.output):
+                    actions.insert(0, (t("Resume"), self.resume))
                 self._error(message, actions)
                 self.state.notify(t("Summary failed"), message[:120])
             else:
+                actions.insert(0, (t("Resume"), self.resume))
                 self._error(t("The run failed:") + f"\n{tail}", actions)
                 self.state.notify(t("Summary failed"), tail.splitlines()[-1][:120])
 
