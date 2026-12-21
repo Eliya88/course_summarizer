@@ -9,8 +9,9 @@ does the back cover, always).
 
 Everything is read from the PDF itself: the cover's table of contents links say how many chapters it has and
 where the cover ends, and the last page is the back cover. A PDF that lost its links (exported from GoodNotes,
-say, which also burns the notes into the pages) is read through the summary it came from: a PDF the app made
-with the same number of pages, looked for near it and in the course folder (find_layout).
+say, which also burns the notes into the pages) is read through the summary it came from, if it's around (a
+PDF the app made with the same number of pages, near it or in the course folder), and otherwise from its pages
+themselves: the cover's entries by their size and spacing, and each chapter's start by its title (find_layout).
 """
 from __future__ import annotations
 
@@ -43,6 +44,10 @@ class Summary:
     chapters: int  # entries in the table of contents
     toc_bottom: float  # bottom of the last entry on the last cover page, in points from the page's bottom
     titles: Tuple[str, ...] = ()  # the entries' titles as title_key gives them ("" where unreadable)
+    # Read from the pages, not the links: the table of contents links to put back, (page, rect, target)
+    # each; empty when the chapters' first pages couldn't all be told apart.
+    restore: Tuple[Tuple[int, List[float], int], ...] = ()
+    from_pages: bool = False
 
 
 def title_key(title: str) -> str:
@@ -130,12 +135,92 @@ class NoLinks(ValueError):
     """The PDF has no table of contents links (maybe a summary that lost them on export)."""
 
 
+# What pdf_builder draws, in points: the cover's entries are 12pt lines whose (link) box is 20.4 high and
+# centered on the line; an entry's wrapped lines are ~20 apart, entries ~28. A chapter's first page has its
+# 24pt title at the top, ~90-100 below the page's top edge.
+_ENTRY_SIZE, _TITLE_SIZE = 12.0, 24.0
+_ENTRY_BOX, _NEW_ENTRY_GAP = 20.4, 24.0
+_TITLE_TOP = (80.0, 115.0)
+
+
+def _sized_chars(page) -> List[Tuple[float, float, float, float, float]]:
+    """(size, left, bottom, right, top) of each character on a pdfium page. The size is the real one: a
+    PDF another app rewrote may give every character size 1 and scale it instead."""
+    import ctypes
+    import math
+    import pypdfium2.raw as raw
+    text = page.get_textpage()
+    out = []
+    for c in range(text.count_chars()):
+        m = raw.FS_MATRIX()
+        raw.FPDFText_GetMatrix(text.raw, c, ctypes.byref(m))
+        size = raw.FPDFText_GetFontSize(text.raw, c) * math.sqrt(abs(m.a * m.d - m.b * m.c))
+        left, bottom, right, top = text.get_charbox(c)
+        if right > left:
+            out.append((size, left, bottom, right, top))
+    return out
+
+
+def _read_pages(path: Path) -> Summary:
+    """The layout of a summary PDF that lost its links, from what's drawn on its pages. ValueError when the
+    cover's table of contents or the first chapter can't be found."""
+    not_found = (f"Couldn't find the table of contents in {path.name}: it doesn't look like a summary made by "
+                 "Course Summarizer.")
+    import pypdfium2 as pdfium
+    try:
+        doc = pdfium.PdfDocument(str(path))
+    except Exception as e:
+        raise ValueError(f"Couldn't read {path.name}: {e}") from e
+    try:
+        n = len(doc)
+
+        def has_title(i: int) -> bool:
+            h = doc[i].get_size()[1]
+            return any(abs(s - _TITLE_SIZE) < 0.6 and _TITLE_TOP[0] < h - t < _TITLE_TOP[1]
+                       for s, _, _, _, t in _sized_chars(doc[i]))
+
+        cover_pages = next((i for i in range(1, n - 1) if has_title(i)), None)
+        if cover_pages is None:
+            raise ValueError(not_found)
+        # The entries: 12pt lines on the cover pages, a new entry where the gap from the line above is wide.
+        entries: List[List[Tuple[int, List[float]]]] = []
+        for i in range(cover_pages):
+            lines: List[List[float]] = []  # [middle, left, right]
+            chars = sorted(((b + t) / 2, l, r) for s, l, b, r, t in _sized_chars(doc[i])
+                           if abs(s - _ENTRY_SIZE) < 0.6)
+            for mid, l, r in reversed(chars):  # top down
+                if lines and lines[-1][0] - mid < 6:
+                    lines[-1][1:] = [min(lines[-1][1], l), max(lines[-1][2], r)]
+                else:
+                    lines.append([mid, l, r])
+            for k, (mid, l, r) in enumerate(lines):
+                rect = [l - 4, mid - _ENTRY_BOX / 2, r - 2, mid + _ENTRY_BOX / 2]
+                if k and lines[k - 1][0] - mid < _NEW_ENTRY_GAP:
+                    entries[-1].append((i, rect))
+                else:
+                    entries.append([(i, rect)])
+        last = [rect for e in entries for i, rect in e if i == cover_pages - 1]
+        if not last:
+            raise ValueError(not_found)
+        toc_bottom = min(rect[1] for rect in last)
+        starts = [i for i in range(cover_pages, n - 1) if has_title(i)]
+    finally:
+        doc.close()
+    # The old entries get their links back only when each has its chapter's first page.
+    restore = tuple((i, rect, start) for e, start in zip(entries, starts) for i, rect in e) \
+        if len(starts) == len(entries) else ()
+    cover = [[(rect, k, []) for k, e in enumerate(entries) for j, rect in e if j == i] for i in range(cover_pages)]
+    return Summary(pages=n, cover_pages=cover_pages, chapters=len(entries), toc_bottom=toc_bottom,
+                   titles=_entry_titles(path, cover, list(range(len(entries)))), restore=restore, from_pages=True)
+
+
 def find_layout(target: Path, near: List[Path] = (), course_folder: Optional[Path] = None
                 ) -> Tuple[Summary, Optional[Path]]:
     """The layout of the summary PDF `target`, and None; or, when `target` lost its links, the layout of the
     summary it came from and that PDF: one the app made with the same page count (the newest wins), looked
     for in target's own folder and the folders `near` (not their subfolders: one of them may be Downloads or
-    the Desktop), and in `course_folder` with its subfolders. ValueError when there's neither."""
+    the Desktop), and in `course_folder` with its subfolders. When there's no such PDF either, the layout is
+    read from target's pages (_read_pages). ValueError when none of these works."""
     try:
         return read_summary(target), None
     except NoLinks:
@@ -160,10 +245,7 @@ def find_layout(target: Path, near: List[Path] = (), course_folder: Optional[Pat
             except Exception:
                 continue
     if not found:
-        raise ValueError(
-            f"{target.name} has no clickable table of contents (a PDF exported from an app like GoodNotes loses "
-            f"it), and no summary it came from was found: put the original summary PDF ({pages} pages) in the "
-            "course folder and run again.")
+        return _read_pages(target), None
     _, original, layout = max(found, key=lambda f: f[0])
     return layout, original
 
@@ -267,6 +349,8 @@ def add_chapters(target: Path, sections: List[str], titles: List[str], course_na
         for i, page in enumerate(source.pages):
             for rect, d, xyz in _links(page, source_index):
                 writer.add_annotation(i, _link(rect, d, xyz))
+    for i, rect, start in summary.restore:  # or the contents links, found from its pages
+        writer.add_annotation(i, _link(rect, start, []))
 
     # The table of contents: entries over the last cover page, and any overflow as new cover pages.
     last_cover = summary.cover_pages - 1

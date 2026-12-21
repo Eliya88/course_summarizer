@@ -209,7 +209,10 @@ the back cover, their entries are added to the cover's table of contents (contin
 another cover page if it's full), and the page numbers carry on. The PDF as it was is kept in the
 course's output folder as `<name>_before_adding.pdf`. A PDF exported from an app like GoodNotes, with the notes
 written into it, loses its links: then the summary it came from (the app's PDF with the same number of pages,
-next to it or in the course folder) is used to find its layout, and its links are put back. In the app: Options → Add to an existing summary.
+next to it or in the course folder) is used to find its layout, and its links are put back. Without it,
+the layout is read from the pages themselves (the cover's entries and each chapter's title), and the contents
+links are put back from those. The chapter names in such a PDF usually can't be read, so make sure the lectures
+you add aren't in it already. In the app: Options → Add to an existing summary.
 
 ### Option B: hand-written YAML config
 

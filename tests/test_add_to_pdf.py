@@ -96,8 +96,7 @@ def _without_links(src: Path, dst: Path) -> Path:
 def test_a_pdf_that_lost_its_links_is_read_through_the_summary_it_came_from(tmp_path):
     original = _summary(tmp_path / "course" / "s.pdf", ["L1 - One", "L2 - Two"])
     exported = _without_links(original, tmp_path / "course" / "notes" / "s 3.pdf")
-    with pytest.raises(ValueError, match="no clickable table of contents"):
-        find_layout(exported)  # the original isn't next to it, and its subfolders aren't searched
+    assert find_layout(exported)[1] is None  # the original isn't next to it, and subfolders aren't searched
 
     layout, found = find_layout(exported, course_folder=tmp_path / "course")
     assert found == original and layout.chapters == 2
@@ -113,8 +112,39 @@ def test_a_pdf_that_lost_its_links_is_read_through_the_summary_it_came_from(tmp_
 def test_only_the_course_folder_is_searched_with_its_subfolders(tmp_path):
     original = _summary(tmp_path / "Downloads" / "old" / "s.pdf", ["L1 - One", "L2 - Two"])
     exported = _without_links(original, tmp_path / "Downloads" / "s 3.pdf")
-    with pytest.raises(ValueError, match="no summary it came from was found"):
-        find_layout(exported, near=[tmp_path / "Downloads"])
+    layout, found = find_layout(exported, near=[tmp_path / "Downloads"])
+    assert found is None and layout.from_pages  # not found in Downloads/old: read from its own pages
+
+
+def test_without_the_original_the_layout_is_read_from_the_pages(tmp_path):
+    names = ["L1 - One", "L2 - A long lecture title that wraps onto a second line of the table of contents "
+             "on the cover page", "L3 - Three"]
+    original = _summary(tmp_path / "s.pdf", names)
+    exported = _without_links(original, tmp_path / "notes" / "s 4.pdf")
+    real = read_summary(original)
+    layout, found = find_layout(exported)
+    assert found is None and layout.from_pages
+    assert (layout.pages, layout.cover_pages, layout.chapters) == (real.pages, real.cover_pages, 3)
+    assert abs(layout.toc_bottom - real.toc_bottom) < 2
+    assert layout.titles == real.titles
+    assert sorted({start for _, _, start in layout.restore}) == sorted(set(_targets(PdfReader(str(original)), 0)))
+
+    _highlight(exported, 2)
+    add_chapters(exported, [_chapter("L4 - Four")], ["L4 - Four"], "קורס", tmp_path / "w", summary=layout)
+    after = read_summary(exported)  # clickable again: the old entries and the new one
+    assert after.chapters == 4 and after.cover_pages == 1
+    reader = PdfReader(str(exported))
+    assert len(set(_targets(reader, 0))) == 4
+    assert "/Highlight" in [a.get_object()["/Subtype"] for a in reader.pages[2].get("/Annots") or []]
+
+
+def test_a_full_cover_is_read_from_the_pages_too(tmp_path):
+    names = [f"L{i} - A long lecture title that takes room on the cover {i}" for i in range(1, 19)]
+    original = _summary(tmp_path / "s.pdf", names)
+    real = read_summary(original)
+    layout, _ = find_layout(_without_links(original, tmp_path / "n" / "s.pdf"))
+    assert (layout.cover_pages, layout.chapters) == (real.cover_pages, 18)
+    assert abs(layout.toc_bottom - real.toc_bottom) < 2
 
 
 def test_the_entries_titles_are_read_long_and_short(tmp_path):

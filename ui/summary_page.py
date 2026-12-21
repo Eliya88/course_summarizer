@@ -82,9 +82,6 @@ FRIENDLY = [
                          "new ones."), None),
     (("doesn't look like a summary",), t("That PDF wasn't made by Course Summarizer, so new chapters can't be "
                                          "added to it."), None),
-    (("no summary it came from was found",), t("That PDF lost its links when it was exported (from GoodNotes, "
-                                               "say). Put the original summary PDF in the course folder and run "
-                                               "again."), None),
     (("has no such lecture",), t("No lectures in the range you chose. Pick lectures from the list, or clear "
                                "the Lectures box for all of them."), None),
 ]
