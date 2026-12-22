@@ -195,6 +195,38 @@ def test_a_note_typed_on_the_cover_is_not_read_as_an_entry(tmp_path):
     assert after.chapters == 4 and len(set(_targets(PdfReader(str(exported)), 0))) == 4
 
 
+def test_an_apostrophe_in_an_entry_doesnt_split_its_line(tmp_path):
+    names = ["L1 - Bayes' rule", "L2 - The students' guide to Codd's rules", "L3 - Three", "L4 - Peterson's lock"]
+    original = _summary(tmp_path / "s.pdf", names)
+    layout, _ = find_layout(_without_links(original, tmp_path / "n" / "s.pdf"))
+    assert layout.chapters == 4
+    assert sorted({start for _, _, start in layout.restore}) == sorted(set(_targets(PdfReader(str(original)), 0)))
+
+
+def test_a_24pt_line_above_where_titles_sit_doesnt_start_a_chapter(tmp_path):
+    from fpdf import FPDF
+    from src.pdf_builder import HEADING_COLOR
+    original = _summary(tmp_path / "s.pdf", ["L1 - One", "L2 - Two"])
+    # A code line drawn as a 24pt heading at the top of a page inside chapter 1, wrapping onto a second line
+    # that is as high as a chapter title.
+    page = next(i for i in range(2, len(PdfReader(str(original)).pages)) if i not in _targets(PdfReader(str(original)), 0))
+    heading = FPDF(format="A4", unit="pt")
+    heading.add_page()
+    heading.set_font("helvetica", size=24)
+    heading.set_text_color(*HEADING_COLOR)
+    for k, top in enumerate((76, 102)):
+        heading.set_xy(60, top)
+        heading.cell(0, 26, f"# a code line, part {k}")
+    heading.output(str(tmp_path / "h.pdf"))
+    exported = _without_links(original, tmp_path / "n" / "s.pdf")
+    writer = PdfWriter(clone_from=str(exported))
+    writer.pages[page].merge_page(PdfReader(str(tmp_path / "h.pdf")).pages[0])
+    with open(exported, "wb") as f:
+        writer.write(f)
+    layout, _ = find_layout(exported)
+    assert layout.chapters == 2 and page not in {start for _, _, start in layout.restore}
+
+
 def test_the_entries_titles_are_read_long_and_short(tmp_path):
     names = ["L1 - Intro", "L2 - A long lecture title that wraps onto a second line of the table of contents "
              "on the cover page", "L3 - Indexing I"]

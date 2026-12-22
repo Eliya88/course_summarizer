@@ -140,11 +140,11 @@ class NoLinks(ValueError):
 # 24pt title at the top, ~90-100 below the page's top edge.
 _ENTRY_SIZE, _TITLE_SIZE = 12.0, 24.0
 _ENTRY_BOX, _NEW_ENTRY_GAP = 20.4, 24.0
-_TITLE_TOP = (80.0, 115.0)
+_TITLE_TOP = (88.0, 115.0)  # a chapter title's top, from the page's top edge (93-94 in real summaries)
 
 
-def _sized_chars(page) -> List[Tuple[float, float, float, float, float]]:
-    """(size, left, bottom, right, top) of each character on a pdfium page drawn in the summary's heading
+def _sized_chars(page) -> List[Tuple[float, float, float, float, float, float]]:
+    """(size, left, bottom, right, top, baseline) of each character on a pdfium page drawn in the summary's heading
     color, as its contents entries and chapter titles are (so a note typed in another app, in another color,
     is left out). The size is the real one: a PDF another app rewrote may give every character size 1 and
     scale it instead."""
@@ -162,8 +162,10 @@ def _sized_chars(page) -> List[Tuple[float, float, float, float, float]]:
         raw.FPDFText_GetMatrix(text.raw, c, ctypes.byref(m))
         size = raw.FPDFText_GetFontSize(text.raw, c) * math.sqrt(abs(m.a * m.d - m.b * m.c))
         left, bottom, right, top = text.get_charbox(c)
+        x, y = ctypes.c_double(), ctypes.c_double()
+        raw.FPDFText_GetCharOrigin(text.raw, c, ctypes.byref(x), ctypes.byref(y))
         if right > left:
-            out.append((size, left, bottom, right, top))
+            out.append((size, left, bottom, right, top, y.value))
     return out
 
 
@@ -183,9 +185,11 @@ def _read_pages(path: Path) -> Summary:
         n = len(doc)
 
         def has_title(i: int) -> bool:
+            # The topmost 24pt text on the page is where a chapter title sits (a code line drawn as a 24pt
+            # heading higher up isn't one, even if its wrapped lines reach that height).
             h = doc[i].get_size()[1]
-            return any(abs(s - _TITLE_SIZE) < 0.6 and _TITLE_TOP[0] < h - t < _TITLE_TOP[1]
-                       for s, _, _, _, t in _sized_chars(doc[i]))
+            tops = [t for s, _, _, _, t, _ in _sized_chars(doc[i]) if abs(s - _TITLE_SIZE) < 0.6]
+            return bool(tops) and _TITLE_TOP[0] < h - max(tops) < _TITLE_TOP[1]
 
         cover_pages = next((i for i in range(1, n - 1) if has_title(i)), None)
         if cover_pages is None:
@@ -193,17 +197,21 @@ def _read_pages(path: Path) -> Summary:
         # The entries: 12pt lines on the cover pages, a new entry where the gap from the line above is wide.
         entries: List[List[Tuple[int, List[float]]]] = []
         for i in range(cover_pages):
-            lines: List[List[float]] = []  # [middle, left, right]
-            chars = sorted(((b + t) / 2, l, r) for s, l, b, r, t in _sized_chars(doc[i])
+            # Lines go by the baseline, the same for every character in a line (an apostrophe's box sits
+            # well above the rest of its line's).
+            lines: List[List] = []  # [baseline, left, right, middles]
+            chars = sorted((base, l, r, (b + t) / 2) for s, l, b, r, t, base in _sized_chars(doc[i])
                            if abs(s - _ENTRY_SIZE) < 0.6)
-            for mid, l, r in reversed(chars):  # top down
-                if lines and lines[-1][0] - mid < 6:
-                    lines[-1][1:] = [min(lines[-1][1], l), max(lines[-1][2], r)]
+            for base, l, r, mid in reversed(chars):  # top down
+                if lines and lines[-1][0] - base < 2:
+                    lines[-1][1:3] = [min(lines[-1][1], l), max(lines[-1][2], r)]
+                    lines[-1][3].append(mid)
                 else:
-                    lines.append([mid, l, r])
-            for k, (mid, l, r) in enumerate(lines):
+                    lines.append([base, l, r, [mid]])
+            for k, (base, l, r, mids) in enumerate(lines):
+                mid = sorted(mids)[len(mids) // 2]
                 rect = [l - 4, mid - _ENTRY_BOX / 2, r - 2, mid + _ENTRY_BOX / 2]
-                if k and lines[k - 1][0] - mid < _NEW_ENTRY_GAP:
+                if k and lines[k - 1][0] - base < _NEW_ENTRY_GAP:
                     entries[-1].append((i, rect))
                 else:
                     entries.append([(i, rect)])
