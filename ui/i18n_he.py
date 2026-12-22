@@ -186,6 +186,17 @@ HE = {
     "Cost: {cost}": "עלות: {cost}",
     "Show full log": "הצגת הלוג המלא",
     "Add credit": "הוספת קרדיט",
+    "Raise the limit": "העלאת המגבלה",
+    "Resume": "המשך",
+    "the start of next month": "תחילת החודש הבא",
+    "You've reached the monthly spending limit you set in your Anthropic account, so Claude stopped answering. "
+    "Raise the limit in the Anthropic Console (Settings → Limits), or wait until {when}, when it starts over.":
+        "הגעת למגבלת ההוצאה החודשית שהגדרת בחשבון Anthropic, ולכן Claude הפסיק לענות. אפשר להעלות את המגבלה "
+        "בכפתור \"העלאת המגבלה\", או לחכות עד {when}, אז היא מתחילה מחדש.",
+    "Claude is overloaded right now. Wait a few minutes and run again.":
+        "Claude עמוס כרגע. כדאי לחכות כמה דקות ולהריץ שוב.",
+    "Then press Resume: what's already summarized is saved, so it carries on from where it stopped.":
+        "אחר כך לוחצים \"המשך\": מה שכבר סוכם שמור, כך שהסיכום ממשיך מהמקום שבו נעצר.",
     "Summary failed": "הסיכום נכשל",
     "The run failed:": "ההרצה נכשלה:",
 
