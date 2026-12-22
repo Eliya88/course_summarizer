@@ -70,14 +70,13 @@ LIMITS_URL = "https://console.anthropic.com/settings/limits"
 
 # What a failed run's output says, and what to tell the user instead: (words in the output, message, fix).
 # The fix is "settings" (Settings page), "billing" (Anthropic's billing page), "limits" (its spending
-# limits page) or None. A message's {when} is filled with the date the output says access comes back.
+# limits page), "wait" (nothing to do but wait) or None. A message's {when} is filled with the date the output says access comes back.
 FRIENDLY = [
     (("api usage limits",), t("You've reached the monthly spending limit you set in your Anthropic account, so "
                               "Claude stopped answering. Raise the limit in the Anthropic Console (Settings → "
-                              "Limits), or wait until {when}, when it starts over. Then press Resume: what's "
-                              "already summarized is saved, so it carries on from where it stopped."), "limits"),
-    (("overloaded_error", "error code: 529"), t("Claude is overloaded right now. Wait a few minutes, then press "
-                                                "Resume: it carries on from where it stopped."), None),
+                              "Limits), or wait until {when}, when it starts over."), "limits"),
+    (("overloaded_error", "error code: 529"), t("Claude is overloaded right now. Wait a few minutes and run "
+                                                "again."), "wait"),
     (("credit balance",), t("Your Anthropic account is out of credit. Add credit, then run again "
                           "(summarized chapters are kept, so it picks up where it stopped)."), "billing"),
     (("invalid x-api-key", "authentication_error", "authenticationerror", "error code: 401"),
@@ -98,6 +97,9 @@ FRIENDLY = [
 ]
 
 
+# Said after the message when Resume is offered.
+RESUME_NOTE = t("Then press Resume: what's already summarized is saved, so it carries on from where it stopped.")
+
 # Failures that running again with the same choices can't get past: no Resume button for them.
 NOT_RESUMABLE = ("already in ", "doesn't look like a summary", "no summary it came from was found",
                  "has no such lecture", "--add-to needs")
@@ -115,9 +117,13 @@ def friendly_error(lines: list[str]) -> tuple[str, str | None] | None:
     return None
 
 
-def resumable(lines: list[str]) -> bool:
-    """Whether running the failed run again can carry on: everything summarized so far is saved, so it
-    picks up where it stopped (after the user deals with what stopped it: credit, a limit, a busy Claude)."""
+def resumable(lines: list[str], args: list[str]) -> bool:
+    """Whether running the failed run (its output `lines`, its arguments `args`) again can carry on:
+    everything summarized so far is saved, so it picks up where it stopped (after the user deals with what
+    stopped it: credit, a limit, a busy Claude). Not after --no-cache or --rebuild: running those again would
+    skip what's saved and pay again for what the failed run already finished."""
+    if "--no-cache" in args or "--rebuild" in args:
+        return False
     text = "".join(lines[-40:]).lower()
     return not any(w in text for w in NOT_RESUMABLE)
 
@@ -551,12 +557,15 @@ class SummaryPage(QWidget):
                     actions.insert(0, (t("Add credit"), lambda: open_path(BILLING_URL)))
                 elif fix == "limits":
                     actions.insert(0, (t("Raise the limit"), lambda: open_path(LIMITS_URL)))
-                if resumable(self.output):
+                if resumable(self.output, self.last_args):
                     actions.insert(0, (t("Resume"), self.resume))
+                    if fix in ("limits", "wait"):
+                        message += " " + RESUME_NOTE
                 self._error(message, actions)
                 self.state.notify(t("Summary failed"), message[:120])
             else:
-                actions.insert(0, (t("Resume"), self.resume))
+                if resumable(self.output, self.last_args):
+                    actions.insert(0, (t("Resume"), self.resume))
                 self._error(t("The run failed:") + f"\n{tail}", actions)
                 self.state.notify(t("Summary failed"), tail.splitlines()[-1][:120])
 
