@@ -144,14 +144,20 @@ _TITLE_TOP = (80.0, 115.0)
 
 
 def _sized_chars(page) -> List[Tuple[float, float, float, float, float]]:
-    """(size, left, bottom, right, top) of each character on a pdfium page. The size is the real one: a
-    PDF another app rewrote may give every character size 1 and scale it instead."""
+    """(size, left, bottom, right, top) of each character on a pdfium page drawn in the summary's heading
+    color, as its contents entries and chapter titles are (so a note typed in another app, in another color,
+    is left out). The size is the real one: a PDF another app rewrote may give every character size 1 and
+    scale it instead."""
     import ctypes
     import math
     import pypdfium2.raw as raw
     text = page.get_textpage()
     out = []
     for c in range(text.count_chars()):
+        rgba = [ctypes.c_uint() for _ in range(4)]
+        raw.FPDFText_GetFillColor(text.raw, c, *(ctypes.byref(v) for v in rgba))
+        if any(abs(v.value - h) > 12 for v, h in zip(rgba, pdf_builder.HEADING_COLOR)):
+            continue
         m = raw.FS_MATRIX()
         raw.FPDFText_GetMatrix(text.raw, c, ctypes.byref(m))
         size = raw.FPDFText_GetFontSize(text.raw, c) * math.sqrt(abs(m.a * m.d - m.b * m.c))
@@ -163,7 +169,9 @@ def _sized_chars(page) -> List[Tuple[float, float, float, float, float]]:
 
 def _read_pages(path: Path) -> Summary:
     """The layout of a summary PDF that lost its links, from what's drawn on its pages. ValueError when the
-    cover's table of contents or the first chapter can't be found."""
+    cover's table of contents or the first chapter can't be found, or when the contents entries and the
+    chapters' first pages don't pair up one to one: then it isn't a summary the app made, or it was changed
+    too much to add to safely."""
     not_found = (f"Couldn't find the table of contents in {path.name}: it doesn't look like a summary made by "
                  "Course Summarizer.")
     import pypdfium2 as pdfium
@@ -206,9 +214,12 @@ def _read_pages(path: Path) -> Summary:
         starts = [i for i in range(cover_pages, n - 1) if has_title(i)]
     finally:
         doc.close()
-    # The old entries get their links back only when each has its chapter's first page.
-    restore = tuple((i, rect, start) for e, start in zip(entries, starts) for i, rect in e) \
-        if len(starts) == len(entries) else ()
+    if len(starts) != len(entries):
+        raise ValueError(f"{path.name} has {len(entries)} table of contents entries but {len(starts)} chapters, "
+                         "so it doesn't look like a summary made by Course Summarizer (or it was changed too much "
+                         "to add to).")
+    # The old entries get their links back, each to its chapter's first page.
+    restore = tuple((i, rect, start) for e, start in zip(entries, starts) for i, rect in e)
     cover = [[(rect, k, []) for k, e in enumerate(entries) for j, rect in e if j == i] for i in range(cover_pages)]
     return Summary(pages=n, cover_pages=cover_pages, chapters=len(entries), toc_bottom=toc_bottom,
                    titles=_entry_titles(path, cover, list(range(len(entries)))), restore=restore, from_pages=True)

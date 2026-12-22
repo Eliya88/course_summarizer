@@ -147,6 +147,54 @@ def test_a_full_cover_is_read_from_the_pages_too(tmp_path):
     assert abs(layout.toc_bottom - real.toc_bottom) < 2
 
 
+def _report(path: Path, color=(0, 0, 0), pages: int = 6) -> Path:
+    """An ordinary PDF, not a summary: a 24pt heading at the top of each page and 12pt text."""
+    from fpdf import FPDF
+    pdf = FPDF(format="A4", unit="pt")
+    pdf.set_font("helvetica")
+    for i in range(pages):
+        pdf.add_page()
+        pdf.set_text_color(*color)
+        pdf.set_xy(60, 75)
+        pdf.set_font_size(24)
+        pdf.cell(0, 30, f"Section {i}")
+        pdf.set_font_size(12)
+        for k in range(8):
+            pdf.set_xy(60, 140 + 30 * k)
+            pdf.cell(0, 14, f"Line {k} of an ordinary report.")
+    pdf.output(str(path))
+    return path
+
+
+@pytest.mark.parametrize("color", [(0, 0, 0), (172, 74, 39)])
+def test_a_pdf_not_made_by_the_app_is_refused_when_read_from_its_pages(tmp_path, color):
+    report = _report(tmp_path / "report.pdf", color)
+    with pytest.raises(ValueError, match="doesn't look like a summary"):
+        find_layout(report)
+
+
+def test_a_note_typed_on_the_cover_is_not_read_as_an_entry(tmp_path):
+    from fpdf import FPDF
+    original = _summary(tmp_path / "s.pdf", ["L1 - One", "L2 - Two", "L3 - Three"])
+    note = FPDF(format="A4", unit="pt")
+    note.add_page()
+    note.set_font("helvetica", size=12)
+    note.set_xy(80, 700)
+    note.cell(0, 14, "Remember: the exam covers L1-L3")
+    note.output(str(tmp_path / "note.pdf"))
+    exported = _without_links(original, tmp_path / "notes" / "s.pdf")
+    writer = PdfWriter(clone_from=str(exported))
+    writer.pages[0].merge_page(PdfReader(str(tmp_path / "note.pdf")).pages[0])
+    with open(exported, "wb") as f:
+        writer.write(f)
+
+    layout, _ = find_layout(exported)
+    assert layout.chapters == 3 and len({start for _, _, start in layout.restore}) == 3
+    add_chapters(exported, [_chapter("L4 - Four")], ["L4 - Four"], "קורס", tmp_path / "w", summary=layout)
+    after = read_summary(exported)  # numbered 4, and every entry links, so it can be added to again
+    assert after.chapters == 4 and len(set(_targets(PdfReader(str(exported)), 0))) == 4
+
+
 def test_the_entries_titles_are_read_long_and_short(tmp_path):
     names = ["L1 - Intro", "L2 - A long lecture title that wraps onto a second line of the table of contents "
              "on the cover page", "L3 - Indexing I"]
