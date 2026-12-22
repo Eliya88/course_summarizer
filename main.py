@@ -114,7 +114,16 @@ def main(argv: list[str] | None = None) -> None:
         if original:
             print(f"{add_to.name} has no clickable table of contents (exported from another app?): "
                   f"reading its layout from the summary it came from, {original}")
+        elif existing.from_pages:
+            print(f"{add_to.name} has no clickable table of contents (exported from another app?): reading its "
+                  "layout from its pages")
         print(f"Adding to {add_to.name}: it has {existing.chapters} chapters and {existing.pages} pages.")
+        if not any(existing.titles):
+            print(f"  (the chapter names in {add_to.name} can't be read, so check that the lectures you chose "
+                  "aren't in it already)")
+        elif existing.from_pages:
+            print(f"  (the chapter names in {add_to.name} may not be read correctly, so check that the lectures "
+                  "you chose aren't in it already)")
 
     load_dotenv()
 

@@ -80,11 +80,8 @@ FRIENDLY = [
                                       "(it's quick: the chapters are saved)."), None),
     (("already in ",), t("Some of the lectures or chapters you chose are already in that summary. Choose only "
                          "new ones."), None),
-    (("doesn't look like a summary",), t("That PDF wasn't made by Course Summarizer, so new chapters can't be "
-                                         "added to it."), None),
-    (("no summary it came from was found",), t("That PDF lost its links when it was exported (from GoodNotes, "
-                                               "say). Put the original summary PDF in the course folder and run "
-                                               "again."), None),
+    (("doesn't look like a summary",), t("That PDF doesn't look like a summary made by Course Summarizer (or it "
+                                         "was changed too much), so new chapters can't be added to it."), None),
     (("has no such lecture",), t("No lectures in the range you chose. Pick lectures from the list, or clear "
                                "the Lectures box for all of them."), None),
 ]

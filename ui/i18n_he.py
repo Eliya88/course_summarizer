@@ -134,12 +134,9 @@ HE = {
     "Enter the lectures to add, e.g. 8-9.": "צריך לכתוב אילו הרצאות להוסיף, למשל 8-9.",
     "Some of the lectures or chapters you chose are already in that summary. Choose only new ones.":
         "חלק מההרצאות או הפרקים שבחרת כבר נמצאים בסיכום הזה. צריך לבחור רק חדשים.",
-    "That PDF wasn't made by Course Summarizer, so new chapters can't be added to it.":
-        "הקובץ הזה לא נוצר באפליקציה, ולכן אי אפשר להוסיף לו פרקים.",
-    "That PDF lost its links when it was exported (from GoodNotes, say). Put the original summary PDF in the "
-    "course folder and run again.":
-        "הקובץ איבד את הקישורים שלו כשיוצא (למשל מ־GoodNotes). צריך לשים את קובץ הסיכום המקורי בתיקיית הקורס "
-        "ולהריץ שוב.",
+    "That PDF doesn't look like a summary made by Course Summarizer (or it was changed too much), so new chapters "
+    "can't be added to it.":
+        "הקובץ הזה לא נראה כמו סיכום שנוצר באפליקציה (או שהוא שונה יותר מדי), ולכן אי אפשר להוסיף לו פרקים.",
     'Anything extra the summary should do, in your own words, e.g. "Explain unfamiliar words in a footnote". Changing '
     "it makes every lecture again.":
         "כל דבר נוסף שהסיכום צריך לעשות, במילים שלך, למשל \"להסביר מילים לא מוכרות בהערת שוליים\". שינוי שלו כותב כל "
